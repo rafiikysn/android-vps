@@ -8,8 +8,6 @@
 
 **[Download the latest APK](https://github.com/rafiikysn/android-vps-rooted/releases/latest)**
 
-<!-- Screenshots: replace docs/screenshots/*.png with your own, then add them here. -->
-
 ## Features
 
 - **Native chroot** with mounts isolated in their own namespace
