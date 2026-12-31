@@ -327,16 +327,27 @@ cat > /etc/nginx/snippets/tinyauth-rewrite.conf <<'NGINXEOF'
 # hidden Funnel sub-path. Substitution is applied only to Tinyauth responses.
 sub_filter_once off;
 sub_filter_types text/css text/javascript application/javascript application/json application/manifest+json;
-sub_filter '/api/' '__PREFIX__/api/';
+# Match a quote/backtick before root paths so /api/user/login is not rewritten
+# into /api/user/home/login by the /login rule.
+sub_filter '`/api/' '`__PREFIX__/api/';
+sub_filter '"/api/' '"__PREFIX__/api/';
+sub_filter '`/login' '`__PREFIX__/login';
+sub_filter '"/login' '"__PREFIX__/login';
+sub_filter '`/logout' '`__PREFIX__/logout';
+sub_filter '"/logout' '"__PREFIX__/logout';
+sub_filter '`/totp' '`__PREFIX__/totp';
+sub_filter '"/totp' '"__PREFIX__/totp';
+sub_filter '`/forgot-password' '`__PREFIX__/forgot-password';
+sub_filter '"/forgot-password' '"__PREFIX__/forgot-password';
+sub_filter '`/unauthorized' '`__PREFIX__/unauthorized';
+sub_filter '"/unauthorized' '"__PREFIX__/unauthorized';
+sub_filter '`/continue' '`__PREFIX__/continue';
+sub_filter '"/continue' '"__PREFIX__/continue';
+sub_filter '`/error' '`__PREFIX__/error';
+sub_filter '"/error' '"__PREFIX__/error';
+sub_filter '`/oidc/' '`__PREFIX__/oidc/';
+sub_filter '"/oidc/' '"__PREFIX__/oidc/';
 sub_filter '/assets/' '__PREFIX__/assets/';
-sub_filter '/login' '__PREFIX__/login';
-sub_filter '/logout' '__PREFIX__/logout';
-sub_filter '/totp' '__PREFIX__/totp';
-sub_filter '/forgot-password' '__PREFIX__/forgot-password';
-sub_filter '/unauthorized' '__PREFIX__/unauthorized';
-sub_filter '/continue' '__PREFIX__/continue';
-sub_filter '/error' '__PREFIX__/error';
-sub_filter '/oidc/' '__PREFIX__/oidc/';
 sub_filter '/favicon' '__PREFIX__/favicon';
 sub_filter '/site.webmanifest' '__PREFIX__/site.webmanifest';
 sub_filter '/apple-touch-icon' '__PREFIX__/apple-touch-icon';
@@ -477,6 +488,11 @@ server {
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $avps_proto;
         proxy_set_header X-Forwarded-Host __PUBLIC_HOST__;
+        proxy_hide_header Cache-Control;
+        add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "no-referrer" always;
         include snippets/tinyauth-rewrite.conf;
     }
     location ^~ /assets/ {
@@ -485,6 +501,11 @@ server {
         proxy_set_header Accept-Encoding "";
         proxy_set_header Host __PUBLIC_HOST__;
         proxy_set_header X-Forwarded-Proto $avps_proto;
+        proxy_hide_header Cache-Control;
+        add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "no-referrer" always;
         include snippets/tinyauth-rewrite.conf;
     }
     location ~ ^/(favicon[^/]*|apple-touch-icon\.png|site\.webmanifest|robots\.txt)$ {
