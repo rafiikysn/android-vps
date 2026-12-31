@@ -1,12 +1,12 @@
 package com.karuhundeveloper.androidvps.ui
 
+import com.karuhundeveloper.androidvps.ui.theme.DarkVpsColors
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
-import com.karuhundeveloper.androidvps.ui.theme.TextPrimary
 
 /**
  * Minimal ANSI renderer for PTY output.
@@ -111,10 +111,10 @@ private fun spanFor(state: AnsiState): SpanStyle {
     val fg = when {
         state.inverse -> TerminalInk
         state.foreground != null -> state.foreground
-        else -> TextPrimary
+        else -> DarkVpsColors.termFg
     }
     val bg = when {
-        state.inverse -> state.foreground ?: TextPrimary
+        state.inverse -> state.foreground ?: DarkVpsColors.termFg
         state.background != null -> state.background
         else -> Color.Unspecified
     }

@@ -34,8 +34,8 @@ android {
         applicationId = "com.karuhundeveloper.androidvps"
         minSdk = 29
         targetSdk = 36
-        versionCode = 20
-        versionName = "1.0.0"
+        versionCode = 21
+        versionName = "2.0.0"
     }
 
     if (hasReleaseSigning) {
@@ -134,7 +134,6 @@ dependencies {
 
     // Root shell: requestRoot/execAsRoot/isRoot. Restarts the app's root shell on demand
     // and keeps a single su session alive instead of spawning one process per command.
-    implementation("com.github.topjohnwu.libsu:core:5.2.2")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

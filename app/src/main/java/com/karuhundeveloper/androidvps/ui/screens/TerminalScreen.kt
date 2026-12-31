@@ -201,25 +201,25 @@ private fun TerminalPane(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
+                Text(title, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
                 Text(
                     if (running) "$subtitle · ${fontSize}sp" else "Shell is not running",
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (running) Accent else TextSecondary,
+                    color = if (running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             IconButton(onClick = { copyTranscript() }) {
-                Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy transcript", tint = TextSecondary)
+                Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy transcript", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = { keyboard?.hide() }) {
-                Icon(Icons.Outlined.KeyboardHide, contentDescription = "Hide keyboard", tint = TextSecondary)
+                Icon(Icons.Outlined.KeyboardHide, contentDescription = "Hide keyboard", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = { session.restart() }) {
-                Icon(Icons.Outlined.Refresh, contentDescription = "Restart shell", tint = TextSecondary)
+                Icon(Icons.Outlined.Refresh, contentDescription = "Restart shell", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (onClose != null) {
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Outlined.Close, contentDescription = "Close terminal", tint = TextSecondary)
+                    Icon(Icons.Outlined.Close, contentDescription = "Close terminal", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -283,12 +283,12 @@ private fun TerminalPane(
                             scope.launch { bringIntoView.bringIntoView() }
                         }
                     },
-                placeholder = { Text("Type a command", color = TextSecondary) },
+                placeholder = { Text("Type a command", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                     fontFamily = FontFamily.Monospace,
-                    color = TextPrimary,
+                    color = MaterialTheme.colorScheme.onSurface,
                 ),
                 keyboardOptions = KeyboardOptions(
                     imeAction = ImeAction.Send,
@@ -297,11 +297,11 @@ private fun TerminalPane(
                 ),
                 keyboardActions = KeyboardActions(onSend = { send() }),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Accent,
-                    unfocusedBorderColor = Line,
-                    focusedContainerColor = Surface,
-                    unfocusedContainerColor = Surface,
-                    cursorColor = Accent,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                    cursorColor = MaterialTheme.colorScheme.primary,
                 ),
             )
             Spacer(Modifier.width(8.dp))
@@ -309,8 +309,8 @@ private fun TerminalPane(
                 onClick = { send() },
                 modifier = Modifier.size(48.dp),
                 colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = Accent,
-                    contentColor = AccentInk,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                 ),
             ) {
                 Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "Send", modifier = Modifier.size(20.dp))

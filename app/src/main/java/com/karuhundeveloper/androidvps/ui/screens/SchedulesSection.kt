@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import com.karuhundeveloper.androidvps.ui.theme.vpsColors
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -88,11 +89,11 @@ fun SchedulesSection(state: ServerState, controller: ServerController) {
             Panel {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Scheduled jobs", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text("Scheduled jobs", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                         Text(
                             "Cron runs shell commands inside Debian while the server is up. Each job keeps its own output log.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     if (cron != null) {
@@ -105,7 +106,7 @@ fun SchedulesSection(state: ServerState, controller: ServerController) {
                     Text(
                         "No jobs yet. Add one for nightly backups, queue work, or cache cleanup.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
@@ -119,16 +120,16 @@ fun SchedulesSection(state: ServerState, controller: ServerController) {
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(job.name, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                            Text(job.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                             Text(
                                 "${job.schedule} · ${job.workdir}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = TextSecondary,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
                                 job.command,
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = TextSecondary,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 2,
                             )
                         }
@@ -139,10 +140,10 @@ fun SchedulesSection(state: ServerState, controller: ServerController) {
                                 contentDescription = "Enable ${job.name}"
                             },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = AccentInk,
-                                checkedTrackColor = Accent,
-                                uncheckedThumbColor = TextSecondary,
-                                uncheckedTrackColor = SurfaceRaised,
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
                             ),
                         )
                     }
@@ -153,40 +154,40 @@ fun SchedulesSection(state: ServerState, controller: ServerController) {
                         ) {
                             Text(
                                 if (busy == job.id) "Running…" else "Run now",
-                                color = if (busy == null) Accent else TextSecondary,
+                                color = if (busy == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         TextButton(onClick = { logJob = job }) {
-                            Text("Log", color = TextSecondary)
+                            Text("Log", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         TextButton(onClick = { deleteJob = job }) {
-                            Text("Delete", color = Danger)
+                            Text("Delete", color = vpsColors().bad)
                         }
                     }
                 }
 
                 Spacer(Modifier.height(6.dp))
                 TextButton(onClick = { showJobDialog = true }, enabled = busy == null) {
-                    Text(if (busy == "cron") "Installing cron…" else "Add job", color = Accent)
+                    Text(if (busy == "cron") "Installing cron…" else "Add job", color = MaterialTheme.colorScheme.primary)
                 }
                 if (busy != null) {
                     Spacer(Modifier.height(8.dp))
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth(),
-                        color = Accent,
-                        trackColor = TextSecondary.copy(alpha = 0.15f),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f),
                     )
                 }
                 message?.let {
                     Spacer(Modifier.height(6.dp))
-                    Text(it, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (jobs.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "Cron rereads /etc/cron.d within a minute. Logs live in /root/.avps/logs/jobs.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -206,7 +207,7 @@ fun SchedulesSection(state: ServerState, controller: ServerController) {
                     Text(
                         job.schedule,
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(10.dp))
                     Divider()
@@ -216,12 +217,12 @@ fun SchedulesSection(state: ServerState, controller: ServerController) {
             },
             confirmButton = {
                 TextButton(onClick = { logJob = null }) {
-                    Text("Close", color = Accent)
+                    Text("Close", color = MaterialTheme.colorScheme.primary)
                 }
             },
-            containerColor = SurfaceRaised,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 
@@ -235,17 +236,17 @@ fun SchedulesSection(state: ServerState, controller: ServerController) {
                     controller.schedules.remove(job.id)
                     deleteJob = null
                 }) {
-                    Text("Delete", color = Danger)
+                    Text("Delete", color = vpsColors().bad)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { deleteJob = null }) {
-                    Text("Cancel", color = TextSecondary)
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
-            containerColor = SurfaceRaised,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -300,7 +301,7 @@ private fun JobDialog(controller: ServerController, onDismiss: () -> Unit) {
                             Text(
                                 label,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (schedule == expression) Accent else TextSecondary,
+                                color = if (schedule == expression) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -314,7 +315,7 @@ private fun JobDialog(controller: ServerController, onDismiss: () -> Unit) {
                 Text(
                     "Five fields: minute hour day month weekday. Asterisk means every.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
                 JobLabel("Command")
@@ -335,7 +336,7 @@ private fun JobDialog(controller: ServerController, onDismiss: () -> Unit) {
                 )
 
                 error?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium, color = Danger)
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = vpsColors().bad)
                 }
             }
         },
@@ -352,23 +353,23 @@ private fun JobDialog(controller: ServerController, onDismiss: () -> Unit) {
                     }
                 },
             ) {
-                Text(if (saving) "Saving…" else "Create", color = Accent)
+                Text(if (saving) "Saving…" else "Create", color = MaterialTheme.colorScheme.primary)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !saving) {
-                Text("Cancel", color = TextSecondary)
+                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
-        containerColor = SurfaceRaised,
-        titleContentColor = TextPrimary,
-        textContentColor = TextSecondary,
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 
 @Composable
 private fun JobLabel(text: String) {
-    Text(text.uppercase(), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+    Text(text.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -386,17 +387,17 @@ private fun JobField(
         singleLine = minLines == 1,
         minLines = minLines,
         maxLines = if (minLines == 1) 1 else 5,
-        placeholder = { Text(placeholder, color = TextSecondary) },
+        placeholder = { Text(placeholder, color = MaterialTheme.colorScheme.onSurfaceVariant) },
         textStyle = MaterialTheme.typography.bodyMedium.let {
             if (monospace) it.copy(fontFamily = FontFamily.Monospace) else it
         },
         shape = RoundedCornerShape(10.dp),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = Accent,
-            unfocusedBorderColor = Line,
-            focusedContainerColor = SurfaceRaised,
-            unfocusedContainerColor = SurfaceRaised,
-            cursorColor = Accent,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            cursorColor = MaterialTheme.colorScheme.primary,
         ),
     )
 }

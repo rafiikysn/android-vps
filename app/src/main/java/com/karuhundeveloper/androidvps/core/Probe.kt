@@ -3,12 +3,18 @@ package com.karuhundeveloper.androidvps.core
 import java.net.InetSocketAddress
 import java.net.Socket
 
+/** A process that is actually alive, found by scanning /proc inside the root shell. */
+data class RunningProc(val pid: Int, val cmd: String) {
+    val name: String get() = cmd.substringBefore(' ').substringAfterLast('/')
+}
+
 /**
  * One snapshot of everything the UI reports as Installed / Stopped / Running.
  *
- * The source of truth is the filesystem, `/proc` and TCP ports — never SharedPreferences.
- * A fresh install of the APK over an existing tree therefore shows the real state on first
- * launch, and a tree started by `/data/adb/service.d` is recognised as Running.
+ * The source of truth is the filesystem, `/proc` and the kernel's listening sockets —
+ * never SharedPreferences. A fresh install of the APK over an existing tree therefore
+ * shows the real state on first launch, a tree started by `/data/adb/service.d` is
+ * recognised as Running, and a daemon started by hand is seen even without a pid file.
  */
 data class Probe(
     val ran: Boolean = false,
@@ -32,6 +38,15 @@ data class Probe(
     val rebootAutostart: Boolean = false,
     val hasAppDemo: Boolean = false,
     val hasUsrLocalNode: Boolean = false,
+    // ---- live process & socket truth ------------------------------------------------
+    val procs: List<RunningProc> = emptyList(),
+    /** listening port -> owning pid, resolved from /proc/net/tcp{,6} + /proc/<pid>/fd. */
+    val portOwners: Map<Int, Int> = emptyMap(),
+    val tailscaleVersion: String? = null,
+    val tailscaledBin: String? = null,
+    val ngrokVersion: String? = null,
+    val paperVersion: String? = null,
+    val javaVersion: String? = null,
 ) {
     val hasNginx get() = "nginx" in installedBins
     val hasSsh get() = "ssh" in installedBins
@@ -40,9 +55,23 @@ data class Probe(
     val hasSupervisor get() = "supervisor" in installedBins
     val hasCron get() = "cron" in installedBins
     val hasPostgres get() = "postgres" in installedBins
+    val hasTailscale get() = tailscaleVersion != null
+    val hasNgrok get() = ngrokVersion != null
+    val hasPaper get() = paperVersion != null
 
-    fun isRunning(id: String): Boolean =
-        servicePids.containsKey(id) || (KnownPorts.portOf(id)?.let { it in portsUp } == true)
+    /** Pid file alive, or a real listener on the service's port. */
+    fun isRunning(id: String): Boolean = isRunning(id, null)
+
+    fun isRunning(id: String, port: Int?): Boolean {
+        if (servicePids.containsKey(id)) return true
+        val known = port ?: KnownPorts.portOf(id)
+        if (known != null && known in portOwners) return true
+        return procs.any { id in ProcMatch.idsFor(it.cmd) }
+    }
+
+    fun pidOf(id: String, port: Int? = null): Int? =
+        servicePids[id] ?: (port ?: KnownPorts.portOf(id))?.let { portOwners[it] }
+            ?: procs.firstOrNull { id in ProcMatch.idsFor(it.cmd) }?.pid
 
     fun isEnabled(id: String): Boolean = flags[id] == true
 }
@@ -57,6 +86,7 @@ object KnownPorts {
         "ssh" to 2222,
         "hermes" to 8642,
         "9router" to 20128,
+        "ngrok" to 4040,
     )
 
     fun portOf(id: String): Int? = byId[id]
@@ -64,17 +94,46 @@ object KnownPorts {
     fun all(): Set<Int> = byId.values.toSet()
 }
 
+/** Maps a cmdline to the service ids it can belong to. Used for manual-start detection. */
+object ProcMatch {
+    private val patterns: List<Pair<String, Regex>> = listOf(
+        "nginx" to Regex("(^|/)nginx(\\s|$)|nginx: (master|worker)"),
+        "php" to Regex("php-fpm"),
+        "node" to Regex("server\\.js"),
+        "mariadb" to Regex("mariadbd|mysqld"),
+        "postgres" to Regex("postgres"),
+        "ssh" to Regex("(^|/)sshd(\\s|$)"),
+        "supervisord" to Regex("supervisord"),
+        "cron" to Regex("(^|/)(cron|crond)(\\s|$)"),
+        "hermes" to Regex("hermes"),
+        "9router" to Regex("9router"),
+        "tunnel" to Regex("cloudflared"),
+        "tailscaled" to Regex("tailscaled"),
+        "ngrok" to Regex("(^|/)ngrok(\\s|$)"),
+        "paper" to Regex("paper.*\\.jar|papermc|io\\.papermc"),
+        "samba" to Regex("(^|/)(smbd|nmbd)(\\s|$)"),
+        "filehome" to Regex("(^|/)filebrowser(\\s|$)"),
+    )
+
+    fun idsFor(cmd: String): Set<String> {
+        val lower = cmd.lowercase()
+        if (lower.contains("androidvps") || lower.contains("hermes-agent/venv") && lower.contains("pip")) return emptySet()
+        // tmux is a shared server: its argv names the first session (e.g. 9router) but killing it
+        // would take down every other session hosted in it (hermes, tailscale, AI Pocket).
+        if (Regex("(^|/)tmux(\\s|$)").containsMatchIn(lower)) return emptySet()
+        return patterns.filter { it.second.containsMatchIn(lower) }.map { it.first }.toSet()
+    }
+}
+
 class Prober(private val paths: Paths) {
 
     fun probe(): Probe {
         if (!Root.hasShell()) return Probe(rootfsPath = paths.rootfsPath)
         val rootfs = paths.rootfsPath
-        val script = probeScript(rootfs)
-        val result = Root.exec(script)
+        val result = Root.exec(probeScript(rootfs))
         if (!result.ok) return Probe(rootfsPath = rootfs)
 
         val ready = result.value("ready") == "1"
-        val ports = if (ready) listeningPorts() else emptySet()
 
         val flags = linkedMapOf<String, Boolean>()
         val servicePids = linkedMapOf<String, Int>()
@@ -83,6 +142,9 @@ class Prober(private val paths: Paths) {
         val php = mutableListOf<String>()
         val node = mutableListOf<String>()
         val go = mutableListOf<String>()
+        val procs = mutableListOf<RunningProc>()
+        val inodePorts = mutableMapOf<Long, Int>()
+        val inodeOwner = mutableMapOf<Long, Int>()
 
         for (line in result.lines) {
             val key = line.substringBefore('=', "")
@@ -98,8 +160,29 @@ class Prober(private val paths: Paths) {
                 key == "rt.php" -> if (value.isNotEmpty()) php += value
                 key == "rt.node" -> if (value.isNotEmpty()) node += value
                 key == "rt.go" -> if (value.isNotEmpty()) go += value
+                key.startsWith("proc.") -> {
+                    val pid = key.removePrefix("proc.").toIntOrNull()
+                    if (pid != null && value.isNotEmpty()) procs += RunningProc(pid, value)
+                }
+                key.startsWith("listen.") -> {
+                    val port = key.removePrefix("listen.").toIntOrNull()
+                    val inode = value.toLongOrNull()
+                    if (port != null && inode != null) inodePorts[inode] = port
+                }
+                key.startsWith("sock.") -> {
+                    val inode = key.removePrefix("sock.").toLongOrNull()
+                    val pid = value.toIntOrNull()
+                    if (inode != null && pid != null) inodeOwner[inode] = pid
+                }
             }
         }
+
+        val portOwners = linkedMapOf<Int, Int>()
+        for ((inode, port) in inodePorts) {
+            inodeOwner[inode]?.let { portOwners[port] = it }
+        }
+
+        val portsUp = portOwners.keys + fallbackConnect(portOwners.keys)
 
         return Probe(
             ran = true,
@@ -108,7 +191,7 @@ class Prober(private val paths: Paths) {
             osName = result.value("os"),
             chrootPid = result.value("chroot")?.toIntOrNull(),
             servicePids = servicePids,
-            portsUp = ports,
+            portsUp = portsUp,
             definitions = definitions,
             flags = flags,
             phpVersions = php.sorted(),
@@ -123,18 +206,24 @@ class Prober(private val paths: Paths) {
             rebootAutostart = result.value("boot") == "1",
             hasAppDemo = result.value("appdemo") == "1",
             hasUsrLocalNode = result.value("nodeusrlocal") == "1",
+            procs = procs,
+            portOwners = portOwners,
+            tailscaleVersion = result.value("tailscale")?.ifBlank { null },
+            tailscaledBin = result.value("tailscaledbin")?.ifBlank { null },
+            ngrokVersion = result.value("ngrok")?.ifBlank { null },
+            paperVersion = result.value("paper")?.ifBlank { null },
+            javaVersion = result.value("java")?.ifBlank { null },
         )
     }
 
-    /** TCP connect on loopback: a bound port means the process is listen()ing. */
-    private fun listeningPorts(): Set<Int> = KnownPorts.all().filter { port ->
-        runCatching {
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress("127.0.0.1", port), 250)
-            }
-            true
-        }.getOrDefault(false)
-    }.toSet()
+    /** Fallback only for services whose owner could not be mapped (permission quirks). */
+    private fun fallbackConnect(known: Set<Int>): Set<Int> =
+        KnownPorts.all().filter { port ->
+            port !in known && runCatching {
+                Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 250) }
+                true
+            }.getOrDefault(false)
+        }.toSet()
 
     private fun probeScript(rootfs: String): String {
         val r = Root.q(rootfs)
@@ -191,8 +280,6 @@ class Prober(private val paths: Paths) {
             elif [ -x "${'$'}R/usr/bin/python3" ]; then
               echo "python=system"
             fi
-            # Binaries are searched too, so manual installs are detected. -L covers symlinks
-            # whose absolute target only resolves inside the chroot.
             for p in /opt/hermes/venv/bin/hermes /usr/local/bin/hermes /root/.local/bin/hermes /root/.hermes/hermes-agent/venv/bin/hermes; do
               { [ -x "${'$'}R${'$'}p" ] || [ -L "${'$'}R${'$'}p" ]; } || continue
               v=${'$'}(head -n1 "${'$'}R/opt/hermes/.hermes_version" 2>/dev/null)
@@ -201,7 +288,53 @@ class Prober(private val paths: Paths) {
             for f in "${'$'}R"/usr/local/bin/9router "${'$'}R"/usr/bin/9router "${'$'}R"/root/.npm-global/bin/9router "${'$'}R"/root/.nvm/versions/node/*/bin/9router; do
               { [ -x "${'$'}f" ] || [ -L "${'$'}f" ]; } || continue
               v=${'$'}(head -n1 "${'$'}R/opt/9router/.9router_version" 2>/dev/null)
-              echo "ninrouter=${'$'}{v:-manual}"; echo "ninebin=${'$'}{f#"${'$'}R"}"; break
+              rel=${'$'}{f#${'$'}R}; echo "ninrouter=${'$'}{v:-manual}"; echo "ninebin=${'$'}rel"; break
+            done
+            # optional extras managed by the app
+            for p in /usr/local/bin/tailscale /usr/bin/tailscale; do
+              { [ -x "${'$'}R${'$'}p" ] || [ -L "${'$'}R${'$'}p" ]; } || continue
+              v=${'$'}(head -n1 "${'$'}R/opt/tailscale/.tailscale_version" 2>/dev/null)
+              echo "tailscale=${'$'}{v:-manual}"; echo "tailscaledbin=${'$'}p"; break
+            done
+            for p in /usr/local/bin/ngrok /usr/bin/ngrok; do
+              { [ -x "${'$'}R${'$'}p" ] || [ -L "${'$'}R${'$'}p" ]; } || continue
+              v=${'$'}(head -n1 "${'$'}R/opt/ngrok/.ngrok_version" 2>/dev/null)
+              echo "ngrok=${'$'}{v:-manual}"; break
+            done
+            if [ -d "${'$'}R/opt/papermc" ]; then
+              v=${'$'}(head -n1 "${'$'}R/opt/papermc/.paper_version" 2>/dev/null)
+              echo "paper=${'$'}{v:-manual}"
+            fi
+            if [ -x "${'$'}R/usr/bin/java" ]; then
+              echo "java=$("${'$'}R/usr/bin/java" -version 2>&1 | head -n1 | awk '{print ${'$'}3}' | tr -d '\"')"
+            fi
+            # live processes: every process whose /proc/<pid>/root points at this rootfs
+            PSF=/data/local/tmp/.avps-ps-${'$'}${'$'}.txt
+            CHP=/data/local/tmp/.avps-chp-${'$'}${'$'}.txt
+            ps -A -o PID,ARGS > "${'$'}PSF" 2>/dev/null
+            ls -l /proc/[0-9]*/root 2>/dev/null | awk -v r="${'$'}R" '${'$'}NF==r {
+              s=${'$'}0; sub(/^.*\/proc\//,"",s); sub(/\/root.*${'$'}/,"",s); print s
+            }' > "${'$'}CHP"
+            awk 'NR==FNR { keep[${'$'}1]=1; next }
+                 (${'$'}1 in keep) { p=${'$'}1; ${'$'}1=""; sub(/^ /,""); print "proc." p "=" ${'$'}0 }' "${'$'}CHP" "${'$'}PSF"
+            PIDS=${'$'}(cat "${'$'}CHP" 2>/dev/null)
+            rm -f "${'$'}PSF" "${'$'}CHP"
+            # listening sockets -> inode
+            for f in /proc/net/tcp /proc/net/tcp6; do
+              [ -r "${'$'}f" ] || continue
+              tail -n +2 "${'$'}f" | while read -r sl loc rem st q tr rt uid to inode rest; do
+                [ "${'$'}st" = "0A" ] || continue
+                p=${'$'}((16#${'$'}{loc##*:}))
+                echo "listen.${'$'}p=${'$'}inode"
+              done
+            done
+            # socket inode -> pid, only for the processes we matched above
+            for p in ${'$'}PIDS; do
+              ls -l /proc/${'$'}p/fd 2>/dev/null | awk -v p=${'$'}p '
+                /socket:\[/ {
+                  s=${'$'}0; sub(/^.*socket:\[/, "", s); sub(/\].*${'$'}/, "", s)
+                  print "sock." s "=" p
+                }'
             done
             echo "done=1"
         """.trimIndent()

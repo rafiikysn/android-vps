@@ -20,6 +20,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import com.karuhundeveloper.androidvps.ui.theme.vpsColors
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -69,7 +70,7 @@ fun DatabasesSection(state: ServerState, controller: ServerController) {
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("MariaDB", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Text("MariaDB", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                 Text(
                     when {
                         !databases.installed -> "Install MariaDB from Services → Runtimes."
@@ -78,7 +79,7 @@ fun DatabasesSection(state: ServerState, controller: ServerController) {
                         else -> "Installed but not running. Start it in Services → Processes."
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             StatusPill(mariadb?.status ?: SvcStatus.STOPPED)
@@ -88,7 +89,7 @@ fun DatabasesSection(state: ServerState, controller: ServerController) {
             onClick = { showDialog = true },
             enabled = databases.installed && mariadb?.status == SvcStatus.RUNNING,
             shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = AccentInk),
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
         ) {
             Text("Manage databases")
         }
@@ -126,20 +127,20 @@ private fun DatabaseDialog(controller: ServerController, onDismiss: () -> Unit) 
                 Text(
                     "Reachable from this phone at 127.0.0.1:3306. Port 3306 stays off the tunnel.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
                 databases.error?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium, color = Danger)
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = vpsColors().bad)
                 }
                 databases.message?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium, color = Success)
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = vpsColors().ok)
                 }
                 if (databases.busy) {
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth(),
-                        color = Accent,
-                        trackColor = TextSecondary.copy(alpha = 0.15f),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f),
                     )
                 }
 
@@ -153,13 +154,13 @@ private fun DatabaseDialog(controller: ServerController, onDismiss: () -> Unit) 
                 DbField("Password", password, { password = it.take(64) }, "At least 8 characters")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { password = controller.databases.generatePassword() }) {
-                        Text("New password", color = Accent)
+                        Text("New password", color = MaterialTheme.colorScheme.primary)
                     }
                     Spacer(Modifier.weight(1f))
                     TextButton(
                         onClick = { copyText(context, "mysql://${user.ifBlank { "user" }}:$password@127.0.0.1:3306/${name.ifBlank { "db" }}") },
                     ) {
-                        Text("Copy URL", color = TextSecondary)
+                        Text("Copy URL", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Button(
@@ -180,7 +181,7 @@ private fun DatabaseDialog(controller: ServerController, onDismiss: () -> Unit) 
                     enabled = !databases.busy && name.isNotBlank() && password.length >= 8,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = AccentInk),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                 ) {
                     Text("Create database")
                 }
@@ -193,14 +194,14 @@ private fun DatabaseDialog(controller: ServerController, onDismiss: () -> Unit) 
                     Text(
                         "Databases",
                         style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(
                         onClick = { scope.launch { controller.databases.refresh() } },
                         enabled = !databases.busy,
                     ) {
-                        Text("Refresh", color = Accent)
+                        Text("Refresh", color = MaterialTheme.colorScheme.primary)
                     }
                 }
 
@@ -208,7 +209,7 @@ private fun DatabaseDialog(controller: ServerController, onDismiss: () -> Unit) 
                     Text(
                         if (databases.busy) "Loading…" else "No application databases yet.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
                     databases.databases.forEach { dbName ->
@@ -226,12 +227,12 @@ private fun DatabaseDialog(controller: ServerController, onDismiss: () -> Unit) 
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close", color = Accent)
+                Text("Close", color = MaterialTheme.colorScheme.primary)
             }
         },
-        containerColor = SurfaceRaised,
-        titleContentColor = TextPrimary,
-        textContentColor = TextSecondary,
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 
     dropTarget?.let { target ->
@@ -249,17 +250,17 @@ private fun DatabaseDialog(controller: ServerController, onDismiss: () -> Unit) 
                     dropTarget = null
                     scope.launch { controller.databases.drop(target) }
                 }) {
-                    Text("Drop", color = Danger)
+                    Text("Drop", color = vpsColors().bad)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { dropTarget = null }) {
-                    Text("Cancel", color = TextSecondary)
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
-            containerColor = SurfaceRaised,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -277,35 +278,35 @@ private fun DatabaseRow(
             Text(
                 name,
                 style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
             TextButton(onClick = onDrop, enabled = !busy) {
-                Text("Drop", color = Danger)
+                Text("Drop", color = vpsColors().bad)
             }
         }
         if (credentials != null) {
             Text(
                 credentials.url,
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "user ${credentials.user} · host ${credentials.host}:${credentials.port}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = { onCopy(credentials.url) }) {
-                    Text("Copy", color = Accent)
+                    Text("Copy", color = MaterialTheme.colorScheme.primary)
                 }
             }
         } else {
             Text(
                 "Created outside the app; credentials are not stored.",
                 style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -325,15 +326,15 @@ private fun DbField(
         onValueChange = onChange,
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
-        label = { Text(label, color = TextSecondary) },
-        placeholder = { Text(placeholder, color = TextSecondary) },
+        label = { Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+        placeholder = { Text(placeholder, color = MaterialTheme.colorScheme.onSurfaceVariant) },
         shape = RoundedCornerShape(10.dp),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = Accent,
-            unfocusedBorderColor = Line,
-            focusedContainerColor = SurfaceRaised,
-            unfocusedContainerColor = SurfaceRaised,
-            cursorColor = Accent,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+            cursorColor = MaterialTheme.colorScheme.primary,
         ),
     )
 }

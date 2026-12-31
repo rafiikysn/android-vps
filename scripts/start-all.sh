@@ -7,6 +7,14 @@
 # the namespace dies and every mount is dropped, taking all services with it.
 set -u
 
+# The chroot inherits Android's PATH from the su shell; reset it before any external
+# command (mkdir/cat/awk) so the script also works when invoked outside the app.
+for nodebin in /root/.nvm/versions/node/*/bin; do
+  [ -d "$nodebin" ] && PATH="$nodebin:$PATH"
+done
+export PATH="/opt/hermes/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+export HOME=/root
+
 VPS=/etc/vps
 CONF="$VPS/services.conf"
 RUN="$VPS/run"
@@ -42,8 +50,8 @@ start_service() {
     . "$def"
     cd "$SVC_WORKDIR" 2>/dev/null || cd /
     if [ -n "${SVC_ENV:-}" ]; then
-      # shellcheck disable=SC2086
-      export $SVC_ENV
+      # SVC_ENV holds shell-quoted assignments, so evaluate them instead of word-splitting.
+      eval "export $SVC_ENV"
     fi
     # The service inherits this script's process group, so the app's group-kill reaches it.
     nohup /bin/sh -c "exec $SVC_COMMAND" >>"$LOGDIR/$id.log" 2>&1 &

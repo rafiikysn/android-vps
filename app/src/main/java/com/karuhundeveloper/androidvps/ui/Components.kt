@@ -19,6 +19,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import com.karuhundeveloper.androidvps.ui.theme.vpsColors
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,11 +51,12 @@ fun statusLabel(status: SvcStatus): String = when (status) {
     SvcStatus.STOPPED -> "Stopped"
 }
 
+@Composable
 fun statusColor(status: SvcStatus): Color = when (status) {
-    SvcStatus.RUNNING -> Success
-    SvcStatus.STARTING -> Accent
-    SvcStatus.ERROR -> Danger
-    SvcStatus.STOPPED -> TextSecondary.copy(alpha = 0.8f)
+    SvcStatus.RUNNING -> vpsColors().ok
+    SvcStatus.STARTING -> MaterialTheme.colorScheme.primary
+    SvcStatus.ERROR -> vpsColors().bad
+    SvcStatus.STOPPED -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
 }
 
 @Composable
@@ -66,8 +68,8 @@ fun Panel(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Surface)
-            .border(1.dp, Line, RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
             .padding(16.dp),
         content = content,
     )
@@ -112,10 +114,10 @@ fun PrimaryButton(
         modifier = Modifier.fillMaxWidth().height(52.dp),
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = Accent,
-            contentColor = AccentInk,
-            disabledContainerColor = Surface,
-            disabledContentColor = TextSecondary,
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            disabledContainerColor = MaterialTheme.colorScheme.surface,
+            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ),
     ) {
         if (icon != null) {
@@ -139,12 +141,12 @@ fun SectionHeader(
         Text(
             title.uppercase(),
             style = MaterialTheme.typography.labelSmall,
-            color = TextSecondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.weight(1f))
         if (action != null && onAction != null) {
             TextButton(onClick = onAction) {
-                Text(action, style = MaterialTheme.typography.labelLarge, color = Accent)
+                Text(action, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             }
         }
     }
@@ -164,7 +166,7 @@ fun LogText(
             fontFamily = FontFamily.Monospace,
             fontSize = MaterialTheme.typography.labelSmall.fontSize,
         ),
-        color = TextSecondary,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = maxLines,
     )
 }
@@ -175,9 +177,9 @@ fun KeyCap(text: String, onClick: () -> Unit) {
         onClick = onClick,
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, Line, RoundedCornerShape(8.dp)),
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp)),
     ) {
-        Text(text, style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+        Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -187,13 +189,13 @@ fun Divider() {
         Modifier
             .fillMaxWidth()
             .height(1.dp)
-            .background(Line.copy(alpha = 0.7f))
+            .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
     )
 }
 
 @Composable
 fun EmptyHint(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -208,7 +210,7 @@ fun TerminalText(
             fontFamily = FontFamily.Monospace,
             fontSize = fontSize,
         ),
-        color = TextPrimary,
+        color = MaterialTheme.colorScheme.onSurface,
     )
 }
 
@@ -218,12 +220,12 @@ fun ScreenTitle(title: String, subtitle: String? = null, modifier: Modifier = Mo
         Text(title, style = MaterialTheme.typography.headlineSmall)
         if (subtitle != null) {
             Spacer(Modifier.height(4.dp))
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 @Composable
 fun BackgroundScreen(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxWidth().background(Ink)) { content() }
+    Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)) { content() }
 }

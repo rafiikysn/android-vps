@@ -102,15 +102,15 @@ fun AppRoot(controller: ServerController) {
     }
 
     Scaffold(
-        containerColor = Ink,
+        containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             if (!imeVisible && terminalProject == null) {
                 Column {
-                    HorizontalDivider(color = Line)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     NavigationBar(
                         modifier = Modifier.navigationBarsPadding(),
-                        containerColor = Ink,
+                        containerColor = MaterialTheme.colorScheme.background,
                         tonalElevation = 0.dp,
                     ) {
                         tabs.forEachIndexed { index, item ->
@@ -122,11 +122,11 @@ fun AppRoot(controller: ServerController) {
                                     Text(item.label, style = MaterialTheme.typography.labelSmall)
                                 },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = AccentInk,
-                                    selectedTextColor = Accent,
-                                    indicatorColor = Accent,
-                                    unselectedIconColor = TextSecondary,
-                                    unselectedTextColor = TextSecondary,
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primary,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 ),
                             )
                         }
@@ -174,7 +174,7 @@ fun AppRoot(controller: ServerController) {
                         "AndroidVPS found a root filesystem. It will be used where it is — " +
                             "no download, no copy.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(10.dp))
                     candidates.forEach { path ->
@@ -191,7 +191,7 @@ fun AppRoot(controller: ServerController) {
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = FontFamily.Monospace,
                                 ),
-                                color = TextPrimary,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }
@@ -199,7 +199,7 @@ fun AppRoot(controller: ServerController) {
             },
             confirmButton = {
                 TextButton(onClick = { controller.adopt(selected) }) {
-                    Text("Use this", color = Accent)
+                    Text("Use this", color = MaterialTheme.colorScheme.primary)
                 }
             },
             dismissButton = {
@@ -208,16 +208,16 @@ fun AppRoot(controller: ServerController) {
                         controller.dismissAdoption()
                         controller.installRootfs()
                     }) {
-                        Text("Download new", color = TextSecondary)
+                        Text("Download new", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     TextButton(onClick = { controller.dismissAdoption() }) {
-                        Text("Later", color = TextSecondary)
+                        Text("Later", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             },
-            containerColor = SurfaceRaised,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

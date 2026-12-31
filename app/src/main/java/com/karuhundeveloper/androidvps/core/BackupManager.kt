@@ -29,6 +29,9 @@ class BackupManager(
 ) {
     private val backupDir = File(paths.rootfs, "root/.avps/backups")
 
+    fun list(): List<File> =
+        backupDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()
+
     /** Creates a backup inside Debian and returns the host-side file. */
     suspend fun create(onLine: (String) -> Unit = {}): Result<BackupResult> = withContext(Dispatchers.IO) {
         if (!rootfs.installed) return@withContext Result.failure(IllegalStateException("Install Debian first."))

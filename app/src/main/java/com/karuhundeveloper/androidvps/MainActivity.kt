@@ -7,8 +7,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.karuhundeveloper.androidvps.core.ServerController
-import com.karuhundeveloper.androidvps.ui.AppRoot
+import com.karuhundeveloper.androidvps.ui.v33.AppRootV33
 import com.karuhundeveloper.androidvps.ui.theme.AndroidVpsTheme
 
 class MainActivity : ComponentActivity() {
@@ -20,11 +23,24 @@ class MainActivity : ComponentActivity() {
         )
         val controller = (application as AndroidVpsApp).controller
         setContent {
-            AndroidVpsTheme {
-                AppRoot(controller)
+            val settingsRev by controller.settings.changes.collectAsStateWithLifecycle()
+            val mode = remember(settingsRev) {
+                when (controller.settings.themeMode) {
+                    "light" -> com.karuhundeveloper.androidvps.ui.theme.ThemeMode.LIGHT
+                    "dark" -> com.karuhundeveloper.androidvps.ui.theme.ThemeMode.DARK
+                    else -> com.karuhundeveloper.androidvps.ui.theme.ThemeMode.AUTO
+                }
+            }
+            AndroidVpsTheme(mode) {
+                AppRootV33(controller)
             }
         }
         handleIntent(intent, controller)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        (application as AndroidVpsApp).controller.onAppResume()
     }
 
     override fun onNewIntent(intent: Intent) {

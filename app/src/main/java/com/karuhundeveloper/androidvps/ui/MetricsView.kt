@@ -30,12 +30,12 @@ import java.util.Locale
 fun MetricsPanel(metrics: Metrics) {
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("System", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            Text("System", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.weight(1f))
             Text(
                 "${metrics.cores} cores · ${metrics.processCount} procs · ${uptime(metrics.uptimeSeconds)}",
                 style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Spacer(Modifier.height(14.dp))
@@ -66,12 +66,12 @@ fun MetricsPanel(metrics: Metrics) {
         Sparkline(metrics.cpuHistory, Modifier.fillMaxWidth().height(44.dp))
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth()) {
-            Text("CPU · last 60s", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            Text("CPU · last 60s", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.weight(1f))
             Text(
                 "↓ ${bytes(metrics.rxTotal)}  ↑ ${bytes(metrics.txTotal)}",
                 style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -80,17 +80,19 @@ fun MetricsPanel(metrics: Metrics) {
 @Composable
 private fun MetricCell(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier) {
-        Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+        Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(3.dp))
-        Text(value, style = MaterialTheme.typography.titleMedium, color = TextPrimary, maxLines = 1)
+        Text(value, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
     }
 }
 
 @Composable
 private fun Sparkline(values: List<Float>, modifier: Modifier = Modifier) {
+    val grid = MaterialTheme.colorScheme.outline
+    val line = MaterialTheme.colorScheme.primary
     Canvas(modifier) {
         drawLine(
-            color = Line,
+            color = grid,
             start = Offset(0f, size.height),
             end = Offset(size.width, size.height),
             strokeWidth = 1f,
@@ -105,7 +107,7 @@ private fun Sparkline(values: List<Float>, modifier: Modifier = Modifier) {
         }
         drawPath(
             path = path,
-            color = Accent,
+            color = line,
             style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round),
         )
     }

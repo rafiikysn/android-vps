@@ -48,6 +48,15 @@
                 android:value="Runs a local Debian userland and its supervised web services." />
         </service>
 
+        <service
+            android:name=".service.TelegramBotService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Polls Telegram for remote commands and runs them inside the local Debian userland." />
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

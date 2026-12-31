@@ -35,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import com.karuhundeveloper.androidvps.ui.theme.vpsColors
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -108,8 +109,8 @@ private fun SegmentedRow(labels: List<String>, selected: Int, onSelect: (Int) ->
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(Surface)
-            .border(1.dp, Line, RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
             .padding(4.dp),
     ) {
         labels.forEachIndexed { index, label ->
@@ -118,14 +119,14 @@ private fun SegmentedRow(labels: List<String>, selected: Int, onSelect: (Int) ->
                     .weight(1f)
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (index == selected) Accent else Color.Transparent)
+                    .background(if (index == selected) MaterialTheme.colorScheme.primary else Color.Transparent)
                     .selectable(selected = index == selected, role = Role.Tab) { onSelect(index) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     label,
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (index == selected) AccentInk else TextSecondary,
+                    color = if (index == selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -164,8 +165,8 @@ private fun ServicesList(state: ServerState, controller: ServerController) {
                     StatusDot(service.status, 10.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(service.label, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                        Text(service.detail, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                        Text(service.label, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                        Text(service.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     StatusPill(service.status)
                 }
@@ -175,7 +176,7 @@ private fun ServicesList(state: ServerState, controller: ServerController) {
                     Text(
                         service.message,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (service.status == SvcStatus.ERROR) Danger else TextSecondary,
+                        color = if (service.status == SvcStatus.ERROR) vpsColors().bad else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
@@ -186,11 +187,11 @@ private fun ServicesList(state: ServerState, controller: ServerController) {
                             endpoint,
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            color = Accent,
+                            color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
                         )
                         TextButton(onClick = { copy(context, endpoint, "Endpoint") }) {
-                            Text("Copy", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                            Text("Copy", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -198,7 +199,7 @@ private fun ServicesList(state: ServerState, controller: ServerController) {
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Auto-start", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text("Auto-start", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                         Text(
                             if (service.autoStart) {
                                 "Starts when the tree comes up (boot or Start server)."
@@ -206,7 +207,7 @@ private fun ServicesList(state: ServerState, controller: ServerController) {
                                 "Manual only."
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Switch(
@@ -216,10 +217,10 @@ private fun ServicesList(state: ServerState, controller: ServerController) {
                             contentDescription = "Auto-start ${service.label}"
                         },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = AccentInk,
-                            checkedTrackColor = Accent,
-                            uncheckedThumbColor = TextSecondary,
-                            uncheckedTrackColor = SurfaceRaised,
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary,
+                            uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
                         ),
                     )
                 }
@@ -238,7 +239,7 @@ private fun ServicesList(state: ServerState, controller: ServerController) {
                         Text(
                             if (expanded == service.id) "Hide logs" else "Logs",
                             style = MaterialTheme.typography.labelLarge,
-                            color = TextSecondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Spacer(Modifier.width(6.dp))
@@ -247,8 +248,8 @@ private fun ServicesList(state: ServerState, controller: ServerController) {
                             onClick = { controller.stopService(service.id) },
                             modifier = Modifier.size(48.dp),
                             colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = SurfaceRaised,
-                                contentColor = Danger,
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = vpsColors().bad,
                             ),
                         ) {
                             Icon(
@@ -262,8 +263,8 @@ private fun ServicesList(state: ServerState, controller: ServerController) {
                             onClick = { controller.startService(service.id) },
                             modifier = Modifier.size(48.dp),
                             colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = Accent,
-                                contentColor = AccentInk,
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
                             ),
                         ) {
                             Icon(
@@ -329,14 +330,14 @@ private fun RuntimesList(controller: ServerController) {
                     Text(
                         if (busy != null) "Working…" else "Last operation",
                         style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     if (busy != null) {
                         Spacer(Modifier.height(10.dp))
                         LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth(),
-                            color = Accent,
-                            trackColor = TextSecondary.copy(alpha = 0.15f),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f),
                         )
                     }
                     Spacer(Modifier.height(10.dp))
@@ -356,15 +357,15 @@ private fun RuntimesList(controller: ServerController) {
                     if (busy != null) {
                         LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth(),
-                            color = Accent,
-                            trackColor = TextSecondary.copy(alpha = 0.15f),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f),
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
                             "Running inside Debian at ${controller.paths.rootfsPath}. " +
                                 "This can take several minutes; the log below streams from the chroot.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(10.dp))
                     }
@@ -373,12 +374,12 @@ private fun RuntimesList(controller: ServerController) {
             },
             confirmButton = {
                 TextButton(onClick = { dialogKind = null }, enabled = busy == null) {
-                    Text(if (busy == null) "Close" else "Working…", color = Accent)
+                    Text(if (busy == null) "Close" else "Working…", color = MaterialTheme.colorScheme.primary)
                 }
             },
-            containerColor = SurfaceRaised,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -399,26 +400,26 @@ private fun RuntimeCard(
 
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(kind.label, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            Text(kind.label, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.weight(1f))
             if (default != null) {
                 Text(
                     "default $default",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Accent,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Accent.copy(alpha = 0.12f))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             } else if (entries.isEmpty()) {
-                Text("not installed", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                Text("not installed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
         if (entries.isEmpty()) {
             Spacer(Modifier.height(6.dp))
-            Text(description(kind), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text(description(kind), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         entries.forEachIndexed { index, entry ->
@@ -428,23 +429,23 @@ private fun RuntimeCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(entry.label, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                    Text(entry.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                     Text(
                         entry.detail,
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                     )
                 }
                 if (supportsDefault(kind)) {
                     if (entry.version == default) {
-                        Text("default", style = MaterialTheme.typography.labelSmall, color = Accent)
+                        Text("default", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     } else {
                         TextButton(
                             onClick = { controller.runtimes.setDefault(kind, entry.version) },
                             enabled = !busy,
                         ) {
-                            Text("Set default", style = MaterialTheme.typography.labelSmall, color = Accent)
+                            Text("Set default", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
@@ -452,7 +453,7 @@ private fun RuntimeCard(
                     onClick = { controller.runtimes.uninstall(kind, entry.version) },
                     enabled = !busy,
                 ) {
-                    Text("Remove", style = MaterialTheme.typography.labelSmall, color = Danger)
+                    Text("Remove", style = MaterialTheme.typography.labelSmall, color = vpsColors().bad)
                 }
             }
         }
@@ -480,7 +481,7 @@ private fun RuntimeCard(
                                 else -> "Install $version"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (installing) TextSecondary else Accent,
+                            color = if (installing) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
@@ -491,8 +492,8 @@ private fun RuntimeCard(
             Spacer(Modifier.height(10.dp))
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth(),
-                color = Accent,
-                trackColor = TextSecondary.copy(alpha = 0.15f),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f),
             )
         }
     }

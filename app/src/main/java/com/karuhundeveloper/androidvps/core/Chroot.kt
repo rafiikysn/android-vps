@@ -78,8 +78,12 @@ class Chroot(private val paths: Paths) {
     fun shell(script: String, onLine: (String) -> Unit): Int =
         run(listOf("/bin/sh", "-c", script), onLine = onLine)
 
-    fun execCapture(script: String): Pair<Int, String> {
-        val result = Root.exec(commandLine(innerScript(listOf("/bin/sh", "-c", script), emptyMap(), "/root")))
+    fun execCapture(script: String, timeoutMs: Long = 20_000): Pair<Int, String> {
+        val cmd = commandLine(innerScript(listOf("/bin/sh", "-c", script), emptyMap(), "/root"))
+        var result = Root.exec(cmd, timeoutMs)
+        if (result.code == -1 && result.text.startsWith("!! no root shell") && Root.reconnect()) {
+            result = Root.exec(cmd, timeoutMs)
+        }
         return result.code to result.text
     }
 

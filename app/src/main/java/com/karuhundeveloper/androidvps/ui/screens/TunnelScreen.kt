@@ -24,6 +24,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import com.karuhundeveloper.androidvps.ui.theme.vpsColors
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
@@ -105,12 +106,12 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
         )
 
         Panel {
-            Text("Connector token", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            Text("Connector token", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(6.dp))
             Text(
                 "Cloudflare Zero Trust → Networks → Tunnels → your tunnel → Install connector. Copy the token after --token.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
@@ -118,7 +119,7 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
                 onValueChange = { token = it },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                placeholder = { Text("eyJhIjoi…", color = TextSecondary) },
+                placeholder = { Text("eyJhIjoi…", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                 visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 shape = RoundedCornerShape(12.dp),
@@ -127,14 +128,14 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { reveal = !reveal }) {
-                    Text(if (reveal) "Hide" else "Show", color = TextSecondary)
+                    Text(if (reveal) "Hide" else "Show", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.weight(1f))
                 Button(
                     onClick = { controller.setToken(token) },
                     enabled = token.trim() != controller.token(),
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = AccentInk),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                 ) {
                     Text("Save token")
                 }
@@ -146,7 +147,7 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
                 StatusDot(service?.status ?: SvcStatus.STOPPED, 10.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Connector", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text("Connector", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Text(
                         when {
                             !state.tokenSet -> "No connector token saved"
@@ -154,7 +155,7 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
                             else -> service.message ?: statusLabel(service.status)
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 StatusPill(service?.status ?: SvcStatus.STOPPED)
@@ -172,7 +173,7 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
                         }
                     },
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = AccentInk),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                 ) {
                     Text(
                         if (service?.status == SvcStatus.RUNNING || service?.status == SvcStatus.STARTING) {
@@ -189,19 +190,19 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
 
         if (!tunnel.apiTokenSet || editingApi) {
             Panel {
-                Text("Cloudflare API token", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Text("Cloudflare API token", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "Only needed to edit hostnames from this app. The connector token above just runs the tunnel.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
                 Spacer(Modifier.height(12.dp))
                 Text(
                     "Dashboard → My Profile → API Tokens → Create Token → Create Custom Token.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(10.dp))
 
@@ -209,32 +210,32 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Accent.copy(alpha = 0.06f))
-                        .border(1.dp, Accent.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.06f))
+                        .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
                         "Create two policies",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
                         "In the Policies section, choose Start with an Account policy, then Start with a Zone policy. The permission list depends on the policy type.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text("Account policy", style = MaterialTheme.typography.labelMedium, color = Accent)
+                    Text("Account policy", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     PermissionRow("Cloudflare One / Zero Trust", "Cloudflare Tunnel", "Edit")
                     PermissionRow("Account & Billing", "Account Settings", "Read")
                     Spacer(Modifier.height(2.dp))
-                    Text("Zone policy", style = MaterialTheme.typography.labelMedium, color = Accent)
+                    Text("Zone policy", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     PermissionRow("DNS & Zones", "DNS", "Edit")
                     PermissionRow("DNS & Zones", "Zone", "Read")
                     Text(
                         "If you only see DNS Firewall, DNS Settings, and DNS Views, you are in the Account policy. Go back and choose Start with a Zone policy — plain DNS and Zone only appear there.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
@@ -242,7 +243,7 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
                 Text(
                     "Set the Account policy to your account and the Zone policy to your domain, then paste the token below.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
@@ -250,7 +251,7 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
                     onValueChange = { apiToken = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    placeholder = { Text("Cloudflare API token", color = TextSecondary) },
+                    placeholder = { Text("Cloudflare API token", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                     visualTransformation = if (revealApi) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     shape = RoundedCornerShape(12.dp),
@@ -259,10 +260,10 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { revealApi = !revealApi }) {
-                        Text(if (revealApi) "Hide" else "Show", color = TextSecondary)
+                        Text(if (revealApi) "Hide" else "Show", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     TextButton(onClick = { openUrl(context, "https://dash.cloudflare.com/profile/api-tokens") }) {
-                        Text("Open API tokens", color = TextSecondary)
+                        Text("Open API tokens", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Spacer(Modifier.weight(1f))
                     Button(
@@ -273,19 +274,19 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
                         },
                         enabled = apiToken.trim().isNotEmpty(),
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = AccentInk),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                     ) {
                         Text("Save & connect")
                     }
                 }
                 if (editingApi) {
                     TextButton(onClick = { editingApi = false }) {
-                        Text("Cancel", color = TextSecondary)
+                        Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 tunnel.error?.let {
                     Spacer(Modifier.height(8.dp))
-                    Text(it, style = MaterialTheme.typography.bodyMedium, color = Danger)
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = vpsColors().bad)
                 }
             }
         } else {
@@ -297,7 +298,7 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
                         Text(
                             if (tunnel.loaded) tunnel.accountName.ifBlank { "Cloudflare" } else "Not connected",
                             style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
                             if (tunnel.loaded) {
@@ -306,45 +307,45 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
                                 "Not connected."
                             },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (tunnel.loaded) TextSecondary else Danger,
+                            color = if (tunnel.loaded) MaterialTheme.colorScheme.onSurfaceVariant else vpsColors().bad,
                         )
                     }
-                    TextButton(onClick = { editingApi = true }) { Text("Replace", color = TextSecondary) }
+                    TextButton(onClick = { editingApi = true }) { Text("Replace", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 if (tunnel.busy != null) {
                     Spacer(Modifier.height(10.dp))
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth(),
-                        color = Accent,
-                        trackColor = TextSecondary.copy(alpha = 0.15f),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f),
                     )
                     Spacer(Modifier.height(6.dp))
-                    Text(tunnel.busy ?: "", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                    Text(tunnel.busy ?: "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 tunnel.error?.let {
                     Spacer(Modifier.height(8.dp))
-                    Text(it, style = MaterialTheme.typography.bodyMedium, color = Danger)
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = vpsColors().bad)
                 }
                 Spacer(Modifier.height(8.dp))
                 Row {
                     TextButton(onClick = { controller.tunnels.refresh() }) {
-                        Text("Refresh", color = Accent)
+                        Text("Refresh", color = MaterialTheme.colorScheme.primary)
                     }
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { confirmDisconnect = true }) {
-                        Text("Disconnect", color = TextSecondary)
+                        Text("Disconnect", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
 
             if (tunnel.loaded && tunnel.tunnels.size > 1) {
                 Panel {
-                    Text("Choose a tunnel", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text("Choose a tunnel", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "The app only edits the selected tunnel. Other tunnels stay untouched.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(8.dp))
                     for (item in tunnel.tunnels) {
@@ -359,14 +360,14 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
                             RadioButton(
                                 selected = item.id == tunnel.tunnelId,
                                 onClick = { controller.tunnels.selectTunnel(item.id) },
-                                colors = RadioButtonDefaults.colors(selectedColor = Accent, unselectedColor = TextSecondary),
+                                colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary, unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant),
                             )
                             Column(Modifier.weight(1f)) {
-                                Text(item.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                Text(item.name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                                 Text(
                                     "${item.id.take(8)} · ${item.status}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -381,27 +382,27 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
                             Text(
                                 tunnel.tunnelName.ifBlank { tunnel.tunnelId.orEmpty() },
                                 style = MaterialTheme.typography.titleMedium,
-                                color = TextPrimary,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
                                 "Tunnel ${tunnel.tunnelId.orEmpty().take(8)} · Cloudflare pushes route changes automatically.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = TextSecondary,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        TextButton(onClick = { showAddRoute = true }) { Text("Add", color = Accent) }
+                        TextButton(onClick = { showAddRoute = true }) { Text("Add", color = MaterialTheme.colorScheme.primary) }
                     }
 
                     TextButton(
                         onClick = { controller.tunnels.useForConnector() },
                         enabled = tunnel.busy == null,
                     ) {
-                        Text("Use this tunnel for the connector", color = Accent)
+                        Text("Use this tunnel for the connector", color = MaterialTheme.colorScheme.primary)
                     }
                     Text(
                         "Switches the running connector to this tunnel. The current connector token is replaced.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
 
                     if (tunnel.routes.isEmpty()) {
@@ -409,7 +410,7 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
                         Text(
                             "No routes yet. Add app.example.com → 8080 to publish a project.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {
                         Spacer(Modifier.height(8.dp))
@@ -430,7 +431,7 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
                         enabled = tunnel.busy == null && tunnel.routes.isNotEmpty(),
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = AccentInk),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                     ) {
                         Text("Apply routes")
                     }
@@ -438,17 +439,17 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
                     Text(
                         "Apply rewrites the tunnel ingress and creates or updates the DNS CNAMEs. The connector token above is not changed.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             } else if (tunnel.loaded && tunnel.tunnels.isEmpty()) {
                 Panel {
-                    Text("No tunnels in this account", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text("No tunnels in this account", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "Create a tunnel in Zero Trust → Networks → Tunnels, connect it, then tap Refresh.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -485,12 +486,12 @@ fun TunnelScreen(state: ServerState, controller: ServerController) {
                     confirmDisconnect = false
                     controller.tunnels.disconnect()
                 }) {
-                    Text("Disconnect", color = Danger)
+                    Text("Disconnect", color = vpsColors().bad)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { confirmDisconnect = false }) {
-                    Text("Cancel", color = TextSecondary)
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
         )
@@ -508,25 +509,25 @@ private fun RouteRow(
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(route.hostname, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                Text(route.hostname, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                 Text(
                     "→ 127.0.0.1:${route.port}" + (project?.let { " · ${it.name}" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            TextButton(onClick = onTest) { Text("Test", color = TextSecondary) }
-            TextButton(onClick = onRemove) { Text("Remove", color = Danger) }
+            TextButton(onClick = onTest) { Text("Test", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            TextButton(onClick = onRemove) { Text("Remove", color = vpsColors().bad) }
         }
         test?.let {
             Text(
                 it,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (it.contains("HTTP 2") || it.contains("HTTP 3")) TextSecondary else Danger,
+                color = if (it.contains("HTTP 2") || it.contains("HTTP 3")) MaterialTheme.colorScheme.onSurfaceVariant else vpsColors().bad,
             )
         }
         Spacer(Modifier.height(6.dp))
-        androidx.compose.material3.HorizontalDivider(color = Line.copy(alpha = 0.6f))
+        androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     }
 }
 
@@ -548,7 +549,7 @@ private fun AddRouteDialog(
                 Text(
                     "The hostname must be in a Cloudflare zone this token can manage.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
@@ -574,7 +575,7 @@ private fun AddRouteDialog(
                 )
                 error?.let {
                     Spacer(Modifier.height(8.dp))
-                    Text(it, style = MaterialTheme.typography.bodyMedium, color = Danger)
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = vpsColors().bad)
                 }
             }
         },
@@ -588,11 +589,11 @@ private fun AddRouteDialog(
                 val message = controller.tunnels.addRoute(hostname, number)
                 if (message == null) onDismiss() else error = message
             }) {
-                Text("Add", color = Accent)
+                Text("Add", color = MaterialTheme.colorScheme.primary)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = TextSecondary) }
+            TextButton(onClick = onDismiss) { Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         },
     )
 }
@@ -605,20 +606,20 @@ private fun PermissionRow(category: String, group: String, level: String) {
                 .weight(1f)
                 .padding(start = 4.dp),
         ) {
-            Text(group, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
-            Text(category, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            Text(group, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+            Text(category, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text(level, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+        Text(level, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
 private fun fieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = Accent,
-    unfocusedBorderColor = Line,
-    focusedContainerColor = Surface,
-    unfocusedContainerColor = Surface,
-    cursorColor = Accent,
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+    focusedContainerColor = MaterialTheme.colorScheme.surface,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+    cursorColor = MaterialTheme.colorScheme.primary,
 )
 
 private fun openUrl(context: Context, url: String) {

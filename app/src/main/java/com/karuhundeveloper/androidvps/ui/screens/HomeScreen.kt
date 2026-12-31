@@ -25,6 +25,7 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import com.karuhundeveloper.androidvps.ui.theme.vpsColors
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -92,7 +93,7 @@ fun HomeScreen(
         if (state.running && state.localIp != null) {
             val url = "http://${state.localIp}:8080"
             TextButton(onClick = { openUrl(context, url) }) {
-                Text(url, style = MaterialTheme.typography.labelLarge, color = Accent)
+                Text(url, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             }
         }
 
@@ -140,13 +141,13 @@ private fun Header(state: ServerState) {
             Text(
                 "ANDROIDVPS",
                 style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(6.dp))
             Text(
                 if (state.running) "Server running" else "Server stopped",
                 style = MaterialTheme.typography.headlineSmall,
-                color = TextPrimary,
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(Modifier.height(4.dp))
             Text(
@@ -156,7 +157,7 @@ private fun Header(state: ServerState) {
                     "A Debian server, on this phone."
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Spacer(Modifier.width(12.dp))
@@ -178,7 +179,7 @@ private fun SetupCard(phase: Rootfs.Phase, state: ServerState, controller: Serve
                     "existing Debian at ${state.rootfsPath} is picked up automatically."
             },
             style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(14.dp))
         when (phase) {
@@ -193,21 +194,21 @@ private fun SetupCard(phase: Rootfs.Phase, state: ServerState, controller: Serve
                         "Downloading ${mb(phase.bytes)}"
                     },
                     style = MaterialTheme.typography.labelLarge,
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(10.dp))
                 if (fraction != null) {
                     LinearProgressIndicator(
                         progress = { fraction },
                         modifier = Modifier.fillMaxWidth(),
-                        color = Accent,
-                        trackColor = TextSecondary.copy(alpha = 0.15f),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f),
                     )
                 } else {
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth(),
-                        color = Accent,
-                        trackColor = TextSecondary.copy(alpha = 0.15f),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f),
                     )
                 }
             }
@@ -215,17 +216,17 @@ private fun SetupCard(phase: Rootfs.Phase, state: ServerState, controller: Serve
                 Text(
                     "Unpacking Debian · ${phase.entries} files",
                     style = MaterialTheme.typography.labelLarge,
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(10.dp))
                 LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth(),
-                    color = Accent,
-                    trackColor = TextSecondary.copy(alpha = 0.15f),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f),
                 )
             }
             is Rootfs.Phase.Failed -> {
-                Text(phase.message, style = MaterialTheme.typography.bodyMedium, color = Danger)
+                Text(phase.message, style = MaterialTheme.typography.bodyMedium, color = vpsColors().bad)
                 Spacer(Modifier.height(12.dp))
                 PrimaryButton("Retry", enabled = !state.installing) { controller.installRootfs() }
             }
@@ -248,7 +249,7 @@ private fun StackCard(state: ServerState, controller: ServerController) {
         Text(
             "nginx on 8080, PHP 8 with SQLite, Node.js on 3000. MariaDB is optional and stays on 127.0.0.1.",
             style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -258,22 +259,22 @@ private fun StackCard(state: ServerState, controller: ServerController) {
                 modifier = Modifier.semantics {
                     contentDescription = "Include MariaDB in the stack"
                 },
-                colors = CheckboxDefaults.colors(checkedColor = Accent, checkmarkColor = MaterialTheme.colorScheme.background),
+                colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary, checkmarkColor = MaterialTheme.colorScheme.background),
             )
-            Text("Include MariaDB", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+            Text("Include MariaDB", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
         }
         Spacer(Modifier.height(10.dp))
         if (state.stackInstalling) {
             Text(
                 "Installing packages…",
                 style = MaterialTheme.typography.labelLarge,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(10.dp))
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth(),
-                color = Accent,
-                trackColor = TextSecondary.copy(alpha = 0.15f),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f),
             )
         } else {
             PrimaryButton("Install stack") { controller.installStack(maria) }
@@ -294,8 +295,8 @@ private fun ServiceLine(service: ServiceUi) {
         StatusDot(service.status)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(service.label, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-            Text(service.detail, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            Text(service.label, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(service.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text(
             statusLabel(service.status),
@@ -310,9 +311,9 @@ private fun TunnelCard(state: ServerState, onTunnel: () -> Unit) {
     val tunnel = state.services.firstOrNull { it.id == "tunnel" }
     Panel(modifier = Modifier.clickable(onClick = onTunnel)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.Cloud, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(20.dp))
+            Icon(Icons.Outlined.Cloud, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(10.dp))
-            Text("Cloudflare Tunnel", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            Text("Cloudflare Tunnel", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.weight(1f))
             StatusPill(
                 when {
@@ -335,7 +336,7 @@ private fun TunnelCard(state: ServerState, onTunnel: () -> Unit) {
                 "Paste a tunnel token to publish this server."
             },
             style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

@@ -30,6 +30,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import com.karuhundeveloper.androidvps.ui.theme.vpsColors
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
@@ -265,28 +266,28 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Root access", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text("Root access", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Text(
                         when {
                             state.rootGranted -> "Granted. Commands run through libsu as real root."
                             else -> "Not granted. This build only works on a rooted phone (Magisk/KernelSU/APatch)."
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (state.rootGranted) TextSecondary else Danger,
+                        color = if (state.rootGranted) MaterialTheme.colorScheme.onSurfaceVariant else vpsColors().bad,
                     )
                 }
                 if (!state.rootGranted) {
                     TextButton(onClick = { controller.requestRootAccess() }) {
-                        Text("Request", color = Accent)
+                        Text("Request", color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Text("Root filesystem", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+            Text("Root filesystem", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
             Text(
                 state.rootfsPath,
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                color = if (state.rootfsReady) Accent else TextSecondary,
+                color = if (state.rootfsReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -295,14 +296,14 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                     onValueChange = { rootfsText = it.trim() },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
-                    label = { Text("Path", color = TextSecondary) },
+                    label = { Text("Path", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                     shape = RoundedCornerShape(10.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Accent,
-                        unfocusedBorderColor = Line,
-                        focusedContainerColor = SurfaceRaised,
-                        unfocusedContainerColor = SurfaceRaised,
-                        cursorColor = Accent,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        cursorColor = MaterialTheme.colorScheme.primary,
                     ),
                 )
                 Spacer(Modifier.width(8.dp))
@@ -310,14 +311,14 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                     onClick = { controller.setRootfsPath(rootfsText) },
                     enabled = rootfsText.startsWith("/") && rootfsText.trimEnd('/') != state.rootfsPath,
                 ) {
-                    Text("Use", color = Accent)
+                    Text("Use", color = MaterialTheme.colorScheme.primary)
                 }
             }
             Text(
                 "An existing Debian (for example /data/local/debian from Termux) is adopted in place — " +
                     "nothing is downloaded or moved.",
                 style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(12.dp))
             ToggleRow(
@@ -339,13 +340,13 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                     else -> "Chroot stopped."
                 },
                 style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
         SectionHeader("Device")
         Panel {
-            Text("Battery optimization", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            Text("Battery optimization", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(4.dp))
             Text(
                 if (ignoring) {
@@ -354,7 +355,7 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                     "Not exempt. Some phones stop background processes after a while."
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(12.dp))
             Button(
@@ -370,26 +371,26 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                 },
                 enabled = !ignoring,
                 shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = AccentInk),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
             ) {
                 Text(if (ignoring) "Already exempt" else "Request exemption")
             }
         }
 
         Panel {
-            Text("Phantom process killer", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            Text("Phantom process killer", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(4.dp))
             Text(
                 "Android 12+ may kill child processes with signal 9 when more than 32 are running. If services die without a log, raise the limit once from a computer with ADB:",
                 style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .background(SurfaceRaised)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -397,11 +398,11 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                     PHANTOM_COMMAND,
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = TextPrimary,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.width(8.dp))
                 TextButton(onClick = { copy(context, PHANTOM_COMMAND) }) {
-                    Text("Copy", color = Accent)
+                    Text("Copy", color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -410,11 +411,11 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
         Panel {
             Row {
                 Column(Modifier.weight(1f)) {
-                    Text("Local address", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text("Local address", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Text(
                         state.localIp?.let { "http://$it:8080" } ?: "Not connected to Wi-Fi",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -431,74 +432,74 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                     }
                 },
             ) {
-                Text("Export logs", color = Accent)
+                Text("Export logs", color = MaterialTheme.colorScheme.primary)
             }
         }
 
         SectionHeader("Projects")
         Panel {
-            Text("Project manifest", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            Text("Project manifest", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(4.dp))
             Text(
                 "Export the project list — name, runtime, port, command and web root — as JSON, or import it on another install. Project files are not included.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(6.dp))
             Row {
                 TextButton(onClick = { exportManifest.launch("androidvps-projects.json") }) {
-                    Text("Export", color = Accent)
+                    Text("Export", color = MaterialTheme.colorScheme.primary)
                 }
                 TextButton(
                     onClick = { importManifest.launch(arrayOf("application/json", "text/plain", "*/*")) },
                 ) {
-                    Text("Import", color = Accent)
+                    Text("Import", color = MaterialTheme.colorScheme.primary)
                 }
             }
             manifestMessage?.let {
                 Spacer(Modifier.height(4.dp))
-                Text(it, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
         SectionHeader("Backups")
         Panel {
-            Text("Project backup", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            Text("Project backup", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(4.dp))
             Text(
                 "One .tar.gz with every project folder, the manifest, and MariaDB dumps. node_modules, vendor and .git are skipped because they can be reinstalled.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(6.dp))
             Row {
                 TextButton(onClick = { createBackup() }, enabled = !backupBusy) {
-                    Text(if (backupBusy) "Working…" else "Create backup", color = Accent)
+                    Text(if (backupBusy) "Working…" else "Create backup", color = MaterialTheme.colorScheme.primary)
                 }
                 TextButton(
                     onClick = { pickRestore.launch(arrayOf("application/gzip", "application/x-gzip", "*/*")) },
                     enabled = !backupBusy,
                 ) {
-                    Text("Restore", color = Accent)
+                    Text("Restore", color = MaterialTheme.colorScheme.primary)
                 }
             }
             if (backupBusy) {
                 Spacer(Modifier.height(8.dp))
                 LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth(),
-                    color = Accent,
-                    trackColor = TextSecondary.copy(alpha = 0.15f),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f),
                 )
             }
             backupMessage?.let {
                 Spacer(Modifier.height(6.dp))
-                Text(it, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(4.dp))
             Text(
                 "Restoring merges files into the project folders and imports the archived manifest. Backups skip node_modules, vendor and .git, so reinstall dependencies if you restore onto a new install.",
                 style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
@@ -506,7 +507,7 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("SSH server", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text("SSH server", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Text(
                         when {
                             !sshInstalled -> "Install OpenSSH from Services → Runtimes first."
@@ -514,7 +515,7 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                             else -> "Installed but stopped."
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Switch(
@@ -525,10 +526,10 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                     },
                     enabled = sshInstalled,
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = AccentInk,
-                        checkedTrackColor = Accent,
-                        uncheckedThumbColor = TextSecondary,
-                        uncheckedTrackColor = SurfaceRaised,
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = MaterialTheme.colorScheme.primary,
+                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
                     ),
                 )
             }
@@ -539,21 +540,21 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                     onValueChange = { raw -> portText = raw.filter { it.isDigit() }.take(5) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("Port", color = TextSecondary) },
+                    label = { Text("Port", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     shape = RoundedCornerShape(10.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Accent,
-                        unfocusedBorderColor = Line,
-                        focusedContainerColor = SurfaceRaised,
-                        unfocusedContainerColor = SurfaceRaised,
-                        cursorColor = Accent,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        cursorColor = MaterialTheme.colorScheme.primary,
                     ),
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Password sign-in", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text("Password sign-in", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                         Text(
                             if (state.sshPasswordAuth) {
                                 "Allowed. Set a root password in the terminal with passwd."
@@ -561,7 +562,7 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                                 "Disabled. Use a key in ~/.ssh/authorized_keys."
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Switch(
@@ -571,10 +572,10 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                             contentDescription = "Allow SSH password sign-in"
                         },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = AccentInk,
-                            checkedTrackColor = Accent,
-                            uncheckedThumbColor = TextSecondary,
-                            uncheckedTrackColor = SurfaceRaised,
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary,
+                            uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
                         ),
                     )
                 }
@@ -584,14 +585,14 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                         "Allowed range: 1024–65535. Put your public key in ~/.ssh/authorized_keys.",
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     TextButton(
                         onClick = { portText.toIntOrNull()?.let(controller::setSshPort) },
                         enabled = (portText.toIntOrNull() ?: 0) in 1024..65535 &&
                             portText.toIntOrNull() != state.sshPort,
                     ) {
-                        Text("Apply", color = Accent)
+                        Text("Apply", color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -601,7 +602,7 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("MCP server", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text("MCP server", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Text(
                         when {
                             !state.mcpEnabled -> "Off. Let AI clients manage projects and services over HTTP."
@@ -609,7 +610,7 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                             else -> "Enabled but not listening. Check the error below."
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Switch(
@@ -619,10 +620,10 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                         contentDescription = "Enable MCP server"
                     },
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = AccentInk,
-                        checkedTrackColor = Accent,
-                        uncheckedThumbColor = TextSecondary,
-                        uncheckedTrackColor = SurfaceRaised,
+                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                        checkedTrackColor = MaterialTheme.colorScheme.primary,
+                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
                     ),
                 )
             }
@@ -634,21 +635,21 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                             endpoint,
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            color = Accent,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                         TextButton(onClick = { copy(context, endpoint, "MCP endpoint") }) {
-                            Text("Copy", color = TextSecondary)
+                            Text("Copy", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     Text(
                         "MCP client URL. Add the bearer token below as an Authorization header.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 state.mcpError?.let { error ->
                     Spacer(Modifier.height(6.dp))
-                    Text(error, style = MaterialTheme.typography.labelSmall, color = Danger)
+                    Text(error, style = MaterialTheme.typography.labelSmall, color = vpsColors().bad)
                 }
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
@@ -656,15 +657,15 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                     onValueChange = { raw -> mcpPortText = raw.filter { it.isDigit() }.take(5) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("Port", color = TextSecondary) },
+                    label = { Text("Port", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     shape = RoundedCornerShape(10.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Accent,
-                        unfocusedBorderColor = Line,
-                        focusedContainerColor = SurfaceRaised,
-                        unfocusedContainerColor = SurfaceRaised,
-                        cursorColor = Accent,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        cursorColor = MaterialTheme.colorScheme.primary,
                     ),
                 )
                 Spacer(Modifier.height(6.dp))
@@ -673,14 +674,14 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                         "Allowed range: 1024–65535. Outbound connections are not affected.",
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     TextButton(
                         onClick = { mcpPortText.toIntOrNull()?.let(controller::setMcpPort) },
                         enabled = (mcpPortText.toIntOrNull() ?: 0) in 1024..65535 &&
                             mcpPortText.toIntOrNull() != state.mcpPort,
                     ) {
-                        Text("Apply", color = Accent)
+                        Text("Apply", color = MaterialTheme.colorScheme.primary)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -708,16 +709,16 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                     onCheckedChange = { controller.setMcpAllowShell(it) },
                 )
                 Spacer(Modifier.height(12.dp))
-                Text("Bearer token", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                Text("Bearer token", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                 Text(
                     "Every request must send this token. Rotate it if you share the endpoint by mistake.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { copy(context, controller.mcpToken(), "MCP token") }) {
-                        Text("Copy token", color = Accent)
+                        Text("Copy token", color = MaterialTheme.colorScheme.primary)
                     }
                     TextButton(
                         onClick = {
@@ -725,13 +726,13 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                             copy(context, token, "MCP token")
                         },
                     ) {
-                        Text("New token", color = TextSecondary)
+                        Text("New token", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Text(
                     "MCP runs while the AndroidVPS process is alive. Keep the server running to stay reachable when the app is in the background.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -740,11 +741,11 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("nginx", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text("nginx", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Text(
                         "Installed with the stack. Listens on port 8080.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 RadioButton(
@@ -753,13 +754,13 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                     modifier = Modifier.semantics {
                         contentDescription = "Use nginx as the web server"
                     },
-                    colors = RadioButtonDefaults.colors(selectedColor = Accent, unselectedColor = TextSecondary),
+                    colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary, unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant),
                 )
             }
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Caddy", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text("Caddy", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Text(
                         if (caddyInstalled) {
                             "Installed. Uses /etc/caddy/Caddyfile and port 8080."
@@ -767,7 +768,7 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                             "Install Caddy from Services → Runtimes to use it."
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 RadioButton(
@@ -777,13 +778,13 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                         contentDescription = "Use Caddy as the web server"
                     },
                     enabled = caddyInstalled,
-                    colors = RadioButtonDefaults.colors(selectedColor = Accent, unselectedColor = TextSecondary),
+                    colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary, unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant),
                 )
             }
         }
 
         Panel {
-            Text("Debian root filesystem", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            Text("Debian root filesystem", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(4.dp))
             Text(
                 when {
@@ -792,7 +793,7 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                     else -> "Not installed."
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(12.dp))
             Button(
@@ -800,8 +801,8 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                 enabled = state.phase is Rootfs.Phase.Ready && !state.installing,
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = SurfaceRaised,
-                    contentColor = Danger,
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = vpsColors().bad,
                 ),
             ) {
                 Text("Remove Debian")
@@ -813,7 +814,7 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
             Text(
                 "AndroidVPS ${updater.currentVersion}",
                 style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary,
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(Modifier.height(4.dp))
             Text(
@@ -825,7 +826,7 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                     else -> "You are on the latest release."
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (updateError != null) Danger else TextSecondary,
+                color = if (updateError != null) vpsColors().bad else MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (hasUpdate && latest != null) {
                 Spacer(Modifier.height(4.dp))
@@ -838,7 +839,7 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                         }
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (downloading) {
@@ -846,14 +847,14 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                 LinearProgressIndicator(
                     progress = { progress },
                     modifier = Modifier.fillMaxWidth(),
-                    color = Accent,
-                    trackColor = TextSecondary.copy(alpha = 0.15f),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f),
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "Downloading ${(progress * 100).toInt()}%…",
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Spacer(Modifier.height(12.dp))
@@ -862,7 +863,7 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                 enabled = !checking && !downloading,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = SurfaceRaised, contentColor = Accent),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.primary),
             ) {
                 Text(if (checking) "Checking…" else "Check for updates")
             }
@@ -873,14 +874,14 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                     enabled = !downloading,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = AccentInk),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
                 ) {
                     Text(if (downloading) "Downloading…" else "Download and install")
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { openChangelog() }) {
-                    Text("Changelog", color = Accent)
+                    Text("Changelog", color = MaterialTheme.colorScheme.primary)
                 }
                 Spacer(Modifier.weight(1f))
                 TextButton(
@@ -899,19 +900,19 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                         }
                     },
                 ) {
-                    Text("GitHub", color = TextSecondary)
+                    Text("GitHub", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
 
         SectionHeader("About")
         Panel {
-            Text("AndroidVPS ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            Text("AndroidVPS ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(4.dp))
             Text(
                 "Debian runs in a native chroot inside a private mount namespace, started through libsu (Magisk/KernelSU/APatch). No proot, no fake root. cloudflared is bundled from Cloudflare (Apache-2.0). The app itself is GPL-3.0.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Spacer(Modifier.height(8.dp))
@@ -927,17 +928,17 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                     confirmReset = false
                     controller.reset()
                 }) {
-                    Text("Remove", color = Danger)
+                    Text("Remove", color = vpsColors().bad)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { confirmReset = false }) {
-                    Text("Cancel", color = TextSecondary)
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
-            containerColor = SurfaceRaised,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 
@@ -951,7 +952,7 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                         Text(
                             "Fetching the latest changelog…",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(8.dp))
                     }
@@ -962,19 +963,19 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                                 .heightIn(max = 460.dp)
                                 .verticalScroll(rememberScrollState()),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { showChangelog = false }) {
-                    Text("Close", color = Accent)
+                    Text("Close", color = MaterialTheme.colorScheme.primary)
                 }
             },
-            containerColor = SurfaceRaised,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -994,18 +995,18 @@ private fun ToggleRow(
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-            Text(detail, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             modifier = Modifier.semantics { contentDescription = description },
             colors = SwitchDefaults.colors(
-                checkedThumbColor = AccentInk,
-                checkedTrackColor = Accent,
-                uncheckedThumbColor = TextSecondary,
-                uncheckedTrackColor = SurfaceRaised,
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
             ),
         )
     }

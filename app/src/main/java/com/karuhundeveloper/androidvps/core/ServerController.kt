@@ -1,6 +1,7 @@
 package com.karuhundeveloper.androidvps.core
 
 import android.content.Context
+import com.karuhundeveloper.androidvps.service.TelegramBotService
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.karuhundeveloper.androidvps.service.ServerService
@@ -35,7 +36,24 @@ data class ServiceUi(
     val logs: List<String> = emptyList(),
     val autoStart: Boolean = false,
     val endpoint: String? = null,
+    /** pid of the real process, from a pid file or /proc. */
+    val pid: Int? = null,
+    /** "managed" = defined in /etc/vps, "detected" = running but started outside the app. */
+    val origin: String = "managed",
+    val watchdog: Boolean = false,
+    val health: Boolean = false,
+    val healthOk: Boolean? = null,
+    val published: List<String> = emptyList(),
 )
+
+data class ProcessUi(
+    val pid: Int,
+    val cmd: String,
+    val port: Int? = null,
+    val serviceId: String? = null,
+) {
+    val name: String get() = cmd.substringBefore(' ').substringAfterLast('/')
+}
 
 data class ServerState(
     val phase: Rootfs.Phase = Rootfs.Phase.Absent,
@@ -45,11 +63,13 @@ data class ServerState(
     val installLog: List<String> = emptyList(),
     val running: Boolean = false,
     val services: List<ServiceUi> = emptyList(),
+    val processes: List<ProcessUi> = emptyList(),
     val activity: List<String> = emptyList(),
     val tokenSet: Boolean = false,
     val localIp: String? = null,
     val webServer: String = "nginx",
     val sshEnabled: Boolean = false,
+    val sshInstalled: Boolean = false,
     val sshPort: Int = 2222,
     val sshPasswordAuth: Boolean = false,
     val mcpEnabled: Boolean = false,
@@ -62,8 +82,10 @@ data class ServerState(
     val error: String? = null,
     // Root / chroot state
     val rootGranted: Boolean = false,
+    val rootManager: String = "",
     val rootfsPath: String = RootfsStore.DEFAULT,
     val rootfsReady: Boolean = false,
+    val osName: String = "",
     val chrootPid: Int? = null,
     val rebootAutostart: Boolean = false,
     val candidates: List<String> = emptyList(),
@@ -117,13 +139,24 @@ class ServerController(private val ctx: Context) {
     val health = HealthMonitor(projects)
     val metrics = MetricsSampler(paths) { serverRootPids() }
     val mcp = McpServer(this)
+    val sharing = SharingManager(ctx, paths)
+    val bot by lazy { BotEngine(ctx, paths, settings, secrets) }
+    val chargeControl = ChargeControl(ctx)
+    val chargeLimiter = ChargeLimiter(ctx, chargeControl, settings)
+    val tailscale = TailscaleManager(chroot)
+    val ngrok = NgrokManager(chroot)
+    val paper = PaperManager(chroot)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val projectTerminals = mutableMapOf<String, TerminalSession>()
     private var stackJob: Job? = null
     private var rootfsJob: Job? = null
     private var probeJob: Job? = null
+    private var lastRootRetry = 0L
     private val starting = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val watchdogFails = mutableMapOf<String, Int>()
+    private val healthMisses = mutableMapOf<String, Int>()
+    private var lastHealthTick = 0L
 
     @Volatile
     var lastProbe: Probe = Probe()
@@ -134,6 +167,7 @@ class ServerController(private val ctx: Context) {
             localIp = localIp(),
             webServer = settings.webServer,
             sshEnabled = settings.sshEnabled,
+            sshInstalled = lastProbe.hasSsh,
             sshPort = settings.sshPort,
             sshPasswordAuth = settings.sshPasswordAuth,
             mcpEnabled = settings.mcpEnabled,
@@ -173,6 +207,9 @@ class ServerController(private val ctx: Context) {
         tunnels.onConnectorToken = { token -> setToken(token) }
         metrics.start(scope)
         health.start(scope) { _state.value.running }
+        if (settings.chargeLimitEnabled) {
+            com.karuhundeveloper.androidvps.service.ChargeLimitService.start(ctx)
+        }
         scope.launch { bootstrap() }
         startProbeLoop()
     }
@@ -181,15 +218,48 @@ class ServerController(private val ctx: Context) {
 
     /** Root check, rootfs adoption, then the first status scan. */
     private suspend fun bootstrap() {
-        val granted = Root.requestRoot()
-        _state.update { it.copy(rootGranted = granted) }
+        var granted = Root.requestRoot()
+        _state.update { it.copy(rootGranted = granted, rootManager = Root.manager().orEmpty()) }
         if (!granted) {
-            logActivity("Root is required. Grant it in Magisk/KernelSU/APatch, then reopen the app.")
-            _state.update { it.copy(phase = Rootfs.Phase.Absent) }
-            return
+            // APatch/KernelSU sometimes need the foreground UI ready before su answers, and
+            // some managers reject the first call right after a cold start. Retry with backoff.
+            for (wait in listOf(800L, 1_500L, 2_500L, 4_000L)) {
+                delay(wait)
+                granted = Root.requestRoot()
+                _state.update { it.copy(rootGranted = granted, rootManager = Root.manager().orEmpty()) }
+                if (granted) break
+            }
+            if (!granted) {
+                logActivity("Root is required. Grant it in your root manager (Magisk / KernelSU / APatch), then grant access from Home.")
+                _state.update { it.copy(phase = Rootfs.Phase.Absent) }
+                return
+            }
         }
         adoptConfiguredRootfs()
+        if (rootfs.installed) vps.installScripts()
         refreshState()
+    }
+
+    /**
+     * Called from Activity.onResume. The user may have just granted root in the manager app, so
+     * look again without making them restart AndroidVPS.
+     */
+    fun onAppResume() {
+        if (Root.hasShell()) {
+            val known = _state.value.rootGranted
+            if (!known) _state.update { it.copy(rootGranted = true, rootManager = Root.manager().orEmpty()) }
+            return
+        }
+        scope.launch {
+            val granted = Root.requestRoot()
+            if (granted) {
+                _state.update { it.copy(rootGranted = true, rootManager = Root.manager().orEmpty()) }
+                adoptConfiguredRootfs()
+                refreshState()
+            } else {
+                _state.update { it.copy(rootGranted = false, rootManager = "") }
+            }
+        }
     }
 
     /**
@@ -257,6 +327,14 @@ class ServerController(private val ctx: Context) {
             // that already has Hermes/9Router gets their entries on the very first pass.
             refreshState()
             projects.ensureConfigs()
+        }
+    }
+
+    /** Re-scans for Linux trees on demand (after copying one in by hand, for example). */
+    fun rescanRootfs() {
+        scope.launch {
+            adoptConfiguredRootfs()
+            refreshState()
         }
     }
 
@@ -364,6 +442,15 @@ class ServerController(private val ctx: Context) {
             if (!ensureReady()) return@launch
             if (!starting.compareAndSet(false, true)) return@launch
             try {
+                val live = withContext(Dispatchers.IO) { prober.probe() }
+                if (live.procs.isNotEmpty() || live.chrootPid != null) {
+                    lastProbe = live
+                    _state.update { it.copy(running = true, error = null) }
+                    ServerService.start(ctx)
+                    logActivity("Chroot already running (${live.procs.size} processes)")
+                    refreshState()
+                    return@launch
+                }
                 if (lock.runningPid() != null) {
                     _state.update { it.copy(running = true) }
                     logActivity("Server already running (pid ${lock.readPid()})")
@@ -372,6 +459,18 @@ class ServerController(private val ctx: Context) {
                 }
                 rootfs.refresh()
                 vps.installScripts()
+                run {
+                    val mounts = enabledShares().toMutableList()
+                    val fhRoot = settings.getString("filehome_root", "/root")
+                    SharingManager.presets().firstOrNull { it.path == fhRoot }?.let {
+                        if (mounts.none { m -> m.key == it.key }) mounts += it
+                    }
+                    withContext(Dispatchers.IO) {
+                        sharing.ensureBinds(mounts).onFailure {
+                            logActivity("Bind mount failed: ${it.message}")
+                        }
+                    }
+                }
                 ensureServiceDefs()
                 prepareRuntime()
                 projects.ensureConfigs()
@@ -396,6 +495,21 @@ class ServerController(private val ctx: Context) {
 
     fun stopAll() {
         scope.launch {
+            if (Root.hasShell()) {
+                val ids = (_state.value.services.filter { it.origin == "managed" && it.id != "bot" }.map { it.id } +
+                    buildDefs(lastProbe).map { it.id }).distinct()
+                for (id in ids) {
+                    runCatching {
+                        chroot.run(listOf("/bin/bash", "/etc/vps/ctl.sh", "stop", id)) { }
+                    }
+                }
+                val live = withContext(Dispatchers.IO) { prober.probe() }
+                live.procs.forEach { proc ->
+                    if (proc.pid > 1) runCatching { Root.killTree(proc.pid) }
+                }
+                Root.exec("rm -f ${pathsRoot}/etc/vps/run/*.pid ${pathsRoot}/etc/vps/chroot.pid 2>/dev/null")
+                delay(300)
+            }
             val pid = lock.readPid()
             lock.stop()
             terminal.close()
@@ -405,7 +519,8 @@ class ServerController(private val ctx: Context) {
                 it.copy(
                     running = false,
                     chrootPid = null,
-                    services = it.services.map { service -> service.copy(status = SvcStatus.STOPPED) },
+                    processes = emptyList(),
+                    services = it.services.map { service -> service.copy(status = SvcStatus.STOPPED, pid = null) },
                 )
             }
             ServerService.stop(ctx)
@@ -414,28 +529,111 @@ class ServerController(private val ctx: Context) {
         }
     }
 
+    private suspend fun stopServiceNow(id: String) {
+        if (!Root.hasShell()) return
+        chroot.run(listOf("/bin/bash", "/etc/vps/ctl.sh", "stop", id)) { line ->
+            if (line.isNotBlank()) logActivity("$id: ${line.take(140)}")
+        }
+        val probe = withContext(Dispatchers.IO) { prober.probe() }
+        val pids = mutableSetOf<Int>()
+        probe.servicePids[id]?.let { pids += it }
+        probe.pidOf(id)?.let { pids += it }
+        probe.procs.filter { id in ProcMatch.idsFor(it.cmd) }.forEach { pids += it.pid }
+        pids.filter { it > 1 }.forEach { runCatching { Root.killTree(it) } }
+        Root.exec("rm -f ${Root.q(pathsRoot + "/etc/vps/run/$id.pid")}")
+        delay(250)
+    }
+
+    private suspend fun startServiceNow(id: String): Boolean {
+        if (!ensureReady()) return false
+        val before = withContext(Dispatchers.IO) { prober.probe() }
+        if (before.isRunning(id)) {
+            before.pidOf(id)?.let {
+                if (it > 1) Root.writeText("$pathsRoot/etc/vps/run/$id.pid", "$it\n")
+            }
+            logActivity("$id already running")
+            return true
+        }
+        if (lock.runningPid() == null) {
+            startAll()
+            delay(2_000)
+        }
+        val result = chroot.run(listOf("/bin/bash", "/etc/vps/ctl.sh", "start", id)) { line ->
+            if (line.isNotBlank()) logActivity("$id: ${line.take(140)}")
+        }
+        if (result != 0) {
+            logActivity("$id did not start (exit $result)")
+            return false
+        }
+        delay(600)
+        val after = withContext(Dispatchers.IO) { prober.probe() }
+        after.pidOf(id)?.let {
+            if (it > 1) Root.writeText("$pathsRoot/etc/vps/run/$id.pid", "$it\n")
+        }
+        return after.isRunning(id)
+    }
+
     fun startService(id: String) {
+        if (id == "bot") {
+            if (settings.getInt("bot_enabled", 1) != 1) {
+                logActivity("Bot is disabled")
+                return
+            }
+            if (bot.token.isBlank() || bot.adminChatId.isBlank()) {
+                logActivity("Bot token or admin chat ID is missing")
+                return
+            }
+            TelegramBotService.start(ctx)
+            scope.launch { delay(1_200); refreshState() }
+            return
+        }
         scope.launch {
-            if (!ensureReady()) return@launch
-            if (lock.runningPid() == null) {
-                startAll()
-                delay(2_500)
-            }
-            val result = chroot.run(listOf("/bin/bash", "/etc/vps/ctl.sh", "start", id)) { line ->
-                if (line.isNotBlank()) logActivity("$id: ${line.take(140)}")
-            }
-            if (result != 0) logActivity("$id did not start (exit $result)")
+            startServiceNow(id)
             refreshState()
         }
     }
 
     fun stopService(id: String) {
+        if (id == "bot") {
+            TelegramBotService.stop(ctx)
+            scope.launch { delay(600); refreshState() }
+            return
+        }
         scope.launch {
-            chroot.run(listOf("/bin/bash", "/etc/vps/ctl.sh", "stop", id)) { line ->
-                if (line.isNotBlank()) logActivity("$id: ${line.take(140)}")
-            }
+            stopServiceNow(id)
             refreshState()
         }
+    }
+
+    fun restartService(id: String) {
+        if (id == "bot") {
+            stopService("bot")
+            scope.launch { delay(800); startService("bot"); delay(600); refreshState() }
+            return
+        }
+        scope.launch {
+            stopServiceNow(id)
+            val ok = startServiceNow(id)
+            logActivity(if (ok) "$id restarted" else "$id restart failed")
+            refreshState()
+        }
+    }
+
+    fun killPid(pid: Int) {
+        scope.launch {
+            if (pid > 1) {
+                Root.killTree(pid)
+                logActivity("Killed process $pid")
+            }
+            delay(250)
+            refreshState()
+        }
+    }
+
+    suspend fun readLog(id: String, lines: Int = 40): String = withContext(Dispatchers.IO) {
+        if (!Root.hasShell()) return@withContext ""
+        val path = Root.q("$pathsRoot/var/log/avps/$id.log")
+        Root.exec("tail -n $lines $path 2>/dev/null").lines.joinToString("\n").trim()
     }
 
     /** Toggles one service's boot flag and writes services.conf immediately. */
@@ -446,6 +644,187 @@ class ServerController(private val ctx: Context) {
         }
         logActivity("${if (enabled) "Auto-start on" else "Auto-start off"} for $id")
     }
+
+    /** Takes over a process started outside the app without restarting it. */
+    fun adoptService(id: String) {
+        scope.launch {
+            val svc = _state.value.services.firstOrNull { it.id == id } ?: return@launch
+            val pid = svc.pid ?: lastProbe.pidOf(id, svc.port)
+            val proc = lastProbe.procs.firstOrNull { it.pid == pid }
+            if (pid == null || pid <= 1 || proc == null) {
+                logActivity("Could not adopt $id: process no longer running")
+                refreshState(); return@launch
+            }
+            val cmd = proc.cmd.trim()
+            val workdir = Root.exec("readlink /proc/$pid/cwd 2>/dev/null").lines.firstOrNull()?.trim()
+                ?.takeIf { it.startsWith("/") && Root.exists("$pathsRoot$it") } ?: "/root"
+            val ok = vps.writeServiceDef(id, id, cmd, workdir, svc.port)
+            if (ok) {
+                Root.writeText("${paths.rootfsPath.trimEnd('/')}/etc/vps/run/$id.pid", "$pid\n")
+                vps.setEnabled(id, true)
+                logActivity("Adopted $id (pid $pid) — kept running")
+            } else logActivity("Could not write service definition for $id")
+            refreshState()
+        }
+    }
+
+    private val pathsRoot get() = paths.rootfsPath.trimEnd('/')
+
+    /** Kills a detected/unmanaged process immediately. */
+    fun killService(id: String) {
+        scope.launch {
+            val svc = _state.value.services.firstOrNull { it.id == id } ?: return@launch
+            val pid = svc.pid ?: lastProbe.pidOf(id, svc.port)
+            if (pid != null && pid > 1) {
+                Root.killTree(pid)
+                Root.exec("rm -f ${Root.q("${pathsRoot}/etc/vps/run/$id.pid")}")
+                logActivity("Killed $id (pid $pid)")
+            }
+            refreshState()
+        }
+    }
+
+    fun setServiceWatchdog(id: String, on: Boolean) {
+        settings.setServiceWatchdog(id, on)
+        watchdogFails.remove(id)
+        _state.update { st -> st.copy(services = st.services.map { if (it.id == id) it.copy(watchdog = on) else it }) }
+        logActivity("${if (on) "Watchdog on" else "Watchdog off"} for $id")
+    }
+
+    fun setServiceHealth(id: String, on: Boolean) {
+        settings.setServiceHealth(id, on)
+        healthMisses.remove(id)
+        _state.update { st -> st.copy(services = st.services.map {
+            if (it.id == id) it.copy(health = on, healthOk = if (on) null else it.healthOk) else it
+        }) }
+        logActivity("${if (on) "Health check on" else "Health check off"} for $id")
+    }
+
+    /** Writes the mapping into the chosen provider and syncs it back to the Tunnel screens. */
+    fun publishService(id: String, provider: String, port: Int, hostname: String? = null): Result<String> =
+        runCatching {
+            val tag = when (provider) {
+                "tailscale" -> {
+                    check(tailscale.funnelOn(port)) { "Could not start Tailscale Funnel for :$port" }
+                    "Tailscale Funnel :$port"
+                }
+                "ngrok" -> {
+                    val token = secrets.getString("ngrok_token", "").orEmpty()
+                    check(token.isNotBlank()) { "ngrok authtoken is not set" }
+                    check(ngrok.addTunnel(id, port, token)) { "Could not write ngrok.yml" }
+                    if (_state.value.running) startService("ngrok")
+                    "ngrok :$port"
+                }
+                else -> {
+                    val host = hostname ?: "$id.${tunnels.state.value.zones.firstOrNull()?.name}"
+                    check(!host.endsWith(".null")) { "Cloudflare zone is not configured" }
+                    val err = tunnels.addRoute(host, port)
+                    err?.let { throw IllegalStateException(it) }
+                    tunnels.applyRoutes()
+                    host
+                }
+            }
+            _state.update { st -> st.copy(services = st.services.map {
+                if (it.id == id) it.copy(published = (it.published + tag).distinct()) else it
+            }) }
+            logActivity("Published $id via $provider ($tag)")
+            tag
+        }
+
+    fun setChargeLimit(enabled: Boolean, stopAt: Int? = null, resumeAt: Int? = null, bypass: Boolean? = null) {
+        val previous = settings.chargeLimitEnabled
+        stopAt?.let { settings.chargeStopAt = it }
+        resumeAt?.let { settings.chargeResumeAt = it }
+        bypass?.let { settings.chargeBypass = it }
+        settings.chargeLimitEnabled = enabled
+        if (enabled) {
+            com.karuhundeveloper.androidvps.service.ChargeLimitService.start(ctx)
+            chargeLimiter.tick()
+        } else {
+            chargeLimiter.restore()
+            if (previous) com.karuhundeveloper.androidvps.service.ChargeLimitService.stop(ctx)
+        }
+        logActivity("Charge limiter ${if (enabled) "enabled" else "disabled"}")
+    }
+
+    fun setPhantomKiller(enabled: Boolean): Boolean =
+        if (enabled) PhantomKiller.enable() else PhantomKiller.disable()
+
+    /** Installs an optional extra via a guest shell script; output goes to Activity. */
+    private fun installExtra(tag: String, script: String) {
+        scope.launch {
+            if (!ensureReady()) return@launch
+            val hostScript = "${pathsRoot}/etc/vps/install-$tag.sh"
+            if (!Root.writeText(hostScript, script.replace("\r\n", "\n"), "755")) {
+                logActivity("Could not stage $tag installer")
+                return@launch
+            }
+            val work = paths.workDir(tag)
+            val logFile = File(work, "$tag.log").path
+            val doneFile = File(work, "$tag.rc").path
+            chroot.spawn("/etc/vps/install-$tag.sh", logFile, doneFile, tag)
+            var read = 0
+            var code: Int? = null
+            while (isActive && code == null) {
+                delay(700)
+                val lines = chroot.readLog(logFile, read)
+                if (lines.isNotEmpty()) {
+                    read += lines.size
+                    lines.filter { it.isNotBlank() }.takeLast(20).forEach { logActivity("$tag: ${it.take(160)}") }
+                }
+                code = chroot.doneCode(doneFile)
+            }
+            logActivity(if (code == 0) "$tag install finished" else "$tag install failed (exit $code)")
+            refreshState()
+        }
+    }
+
+    fun installTailscale() = installExtra("tailscale", TAILSCALE_INSTALL)
+
+    fun installNgrok() = installExtra("ngrok", NGROK_INSTALL)
+
+    fun installPaper(version: String) {
+        settings.paperVersion = version
+        installExtra("paper", paper.installScript(version))
+    }
+
+    fun saveNgrokToken(token: String) {
+        secrets.edit().putString("ngrok_token", token.trim()).apply()
+        val tunnels = ngrok.readTunnels()
+        if (token.isNotBlank()) ngrok.writeConfig(token.trim(), tunnels)
+        logActivity("ngrok authtoken saved")
+    }
+
+    fun ngrokToken(): String = runCatching { secrets.getString("ngrok_token", "").orEmpty() }.getOrDefault("")
+
+    private val TAILSCALE_INSTALL = """
+        set -e
+        mkdir -p /opt/tailscale /var/lib/tailscale /run/tailscale /usr/local/bin
+        echo "Fetching Tailscale release index…"
+        JSON=$(curl -fsSL "https://pkgs.tailscale.com/stable/?mode=json")
+        TARBALL=$(printf '%s' "${'$'}JSON" | grep -oE '"ARM64":"[^"]+"' | head -n1 | cut -d'"' -f4)
+        [ -n "${'$'}TARBALL" ] || { echo "Could not resolve ARM64 tarball"; exit 1; }
+        curl -fsSL -o /tmp/tailscale.tgz "https://pkgs.tailscale.com/stable/${'$'}TARBALL"
+        mkdir -p /tmp/ts-extract
+        tar -xzf /tmp/tailscale.tgz -C /tmp/ts-extract --strip-components=1
+        install -m 755 /tmp/ts-extract/tailscale /usr/local/bin/tailscale
+        install -m 755 /tmp/ts-extract/tailscaled /usr/local/bin/tailscaled
+        printf '%s\n' "${'$'}TARBALL" > /opt/tailscale/.tailscale_version
+        rm -rf /tmp/tailscale.tgz /tmp/ts-extract
+        echo "Tailscale CLI installed"
+    """.trimIndent()
+
+    private val NGROK_INSTALL = """
+        set -e
+        mkdir -p /opt/ngrok /usr/local/bin
+        echo "Downloading ngrok v3 (arm64)…"
+        curl -fsSL -o /tmp/ngrok.tgz "https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-arm64.tgz"
+        tar -xzf /tmp/ngrok.tgz -C /usr/local/bin ngrok
+        chmod 755 /usr/local/bin/ngrok
+        /usr/local/bin/ngrok version > /opt/ngrok/.ngrok_version 2>/dev/null || echo "3.x" > /opt/ngrok/.ngrok_version
+        rm -f /tmp/ngrok.tgz
+        echo "ngrok CLI installed"
+    """.trimIndent()
 
     /** Global reboot switch: writes /data/adb/service.d/vps_autostart.sh. */
     fun setRebootAutostart(enabled: Boolean) {
@@ -511,8 +890,12 @@ class ServerController(private val ctx: Context) {
             append(probe.hasCaddy).append(probe.hasCron).append(probe.hasSupervisor)
             append(probe.hasAppDemo).append(probe.hasPostgres).append('|')
             append(probe.hermesVersion).append(probe.nineRouterVersion).append('|')
+            append(probe.tailscaleVersion).append(probe.ngrokVersion).append(probe.paperVersion)
+            append(settings.paperVersion).append(ngrok.readTunnels()).append('|')
             append(settings.webServer).append(settings.sshPort).append(settings.sshPasswordAuth)
             append(token().isNotBlank()).append(schedules.cronInstalled).append('|')
+            append(sharing.sambaInstalled()).append(sharing.fileHomeInstalled())
+            append(settings.getString("samba_shares", "root,sdcard")).append(settings.getString("filehome_root", "/root")).append('|')
             for (project in projects.state.value) {
                 append(project.id).append(project.enabled).append(project.port)
                 append(project.version).append(project.command).append(project.path).append(';')
@@ -580,14 +963,14 @@ class ServerController(private val ctx: Context) {
         probe.hermesVersion?.let {
             define(
                 "hermes", "Hermes AI",
-                "${probe.hermesBin} serve --host 0.0.0.0 --port 8642",
-                "/root", 8642, true,
+                "${probe.hermesBin} gateway run",
+                "/root", null, true,
                 env = mapOf("HOME" to "/root", "HERMES_HOME" to "/root/.hermes"),
             )
         }
         probe.nineRouterVersion?.let {
             define(
-                "9router", "9Router", probe.nineRouterBin ?: "9router", "/root", 20128, true,
+                "9router", "9Router", (probe.nineRouterBin ?: "9router") + " --tray --skip-update -n -l", "/root", 20128, true,
                 env = mapOf(
                     "PORT" to "20128",
                     "HOST" to "0.0.0.0",
@@ -607,6 +990,23 @@ class ServerController(private val ctx: Context) {
                 "/usr/local/bin/cloudflared tunnel --no-autoupdate run --token ${token()}",
                 "/", null, true,
             )
+        }
+        if (probe.tailscaleVersion != null) {
+            define("tailscaled", "Tailscale", tailscale.daemonCommand(), "/", null, true)
+        }
+        if (probe.ngrokVersion != null) {
+            define("ngrok", "ngrok", ngrok.daemonCommand(), "/", 4040, false)
+        }
+        if (sharing.sambaInstalled()) {
+            define("samba", "Samba", sharing.sambaCommand(), "/", SharingManager.SAMBA_PORT, true)
+        }
+        if (sharing.fileHomeInstalled()) {
+            define("filehome", "FileHome", sharing.fileHomeCommand(), "/", SharingManager.FILEHOME_PORT, true)
+        }
+        if (probe.paperVersion != null) {
+            val ram = settings.getInt("paper_ram_mb", 2048)
+            val gc = settings.getString("paper_gc", "aikar") ?: "aikar"
+            define("paper", "PaperMC", paper.startCommand(ram, gc), PaperManager.DIR, 25565, true)
         }
         // Project processes are ordinary supervised services too.
         for (project in projects.state.value.filter { it.enabled && it.hasProcess }) {
@@ -764,17 +1164,93 @@ class ServerController(private val ctx: Context) {
 
     private fun startProbeLoop() {
         if (probeJob?.isActive == true) return
+        var lastStatus = emptyMap<String, SvcStatus>()
         probeJob = scope.launch {
             while (isActive) {
+                if (!Root.hasShell() && System.currentTimeMillis() - lastRootRetry > 10_000L) {
+                    lastRootRetry = System.currentTimeMillis()
+                    val ok = Root.requestRoot()
+                    _state.update {
+                        it.copy(rootGranted = ok, rootManager = Root.manager().orEmpty())
+                    }
+                }
                 refreshState()
+                val snap = _state.value.services.associate { it.id to it.status }
+                watchdogTick(lastStatus, snap)
+                lastStatus = snap
+                healthTick()
                 delay(PROBE_INTERVAL)
             }
         }
     }
 
+    /** Restarts a service only when it died on its own and its watchdog toggle is on. */
+    private suspend fun watchdogTick(prev: Map<String, SvcStatus>, curr: Map<String, SvcStatus>) {
+        for ((id, status) in curr) {
+            if (status == SvcStatus.RUNNING) { watchdogFails.remove(id); continue }
+            if (!settings.serviceWatchdog(id)) continue
+            if (prev[id] != SvcStatus.RUNNING) continue
+            val attempt = (watchdogFails[id] ?: 0) + 1
+            watchdogFails[id] = attempt
+            if (attempt > 3) {
+                logActivity("$id crashed repeatedly; watchdog gave up after 3 tries")
+                continue
+            }
+            delay(2_000L * attempt)
+            logActivity("Watchdog restarting $id (attempt $attempt/3)")
+            startService(id)
+        }
+    }
+
+    /** Periodic auto health probe (every 30s) for services with the toggle enabled. */
+    private fun healthTick() {
+        val now = System.currentTimeMillis()
+        if (now - lastHealthTick < 30_000) return
+        lastHealthTick = now
+        val services = _state.value.services
+        for (s in services) {
+            if (!settings.serviceHealth(s.id) || s.status != SvcStatus.RUNNING) {
+                healthMisses.remove(s.id)
+                continue
+            }
+            val ok = probeHealth(s)
+            val misses = if (ok) 0 else (healthMisses[s.id] ?: 0) + 1
+            healthMisses[s.id] = misses
+            _state.update { st -> st.copy(services = st.services.map {
+                if (it.id == s.id) it.copy(healthOk = misses < 3) else it
+            }) }
+        }
+    }
+
+    private fun probeHealth(s: ServiceUi): Boolean {
+        val port = s.port
+        if (port == null || port <= 0) {
+            val pid = s.pid ?: lastProbe.pidOf(s.id) ?: return false
+            return Root.exec("[ -d /proc/$pid ] && echo yes").lines.firstOrNull() == "yes"
+        }
+        // HTTP first for web services; TCP connect as fallback.
+        runCatching {
+            val req = okhttp3.Request.Builder().url("http://127.0.0.1:$port/").get().build()
+            okhttp3.OkHttpClient.Builder()
+                .connectTimeout(1, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(1, java.util.concurrent.TimeUnit.SECONDS)
+                .build().newCall(req).execute().use { it.code < 500 }
+        }.getOrNull()?.let { if (it) return true }
+        return runCatching {
+            java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", port), 1000) }
+            true
+        }.getOrDefault(false)
+    }
+
+    /** Fire-and-forget refresh for UI click handlers. */
+    fun syncNow() { scope.launch { refreshState() } }
+
     /** Reads files, pids and ports; every UI state change comes from here. */
     suspend fun refreshState() {
-        if (!Root.hasShell()) return
+        if (!Root.hasShell()) {
+            _state.update { it.copy(rootGranted = false) }
+            return
+        }
         val probe = withContext(Dispatchers.IO) { prober.probe() }
         lastProbe = probe
         rootfs.installed = probe.rootfsReady
@@ -785,7 +1261,7 @@ class ServerController(private val ctx: Context) {
         val defs = buildDefs(probe)
         val existing = _state.value.services.associateBy { it.id }
         val services = defs.map { def ->
-            val running = probe.isRunning(def.id)
+            val running = probe.isRunning(def.id, def.port)
             val previous = existing[def.id]
             ServiceUi(
                 id = def.id,
@@ -797,15 +1273,65 @@ class ServerController(private val ctx: Context) {
                 logs = previous?.logs.orEmpty(),
                 autoStart = probe.isEnabled(def.id) || (probe.flags[def.id] == null && def.autoStart),
                 endpoint = def.endpoint,
+                pid = probe.pidOf(def.id, def.port),
+                origin = "managed",
+                watchdog = settings.serviceWatchdog(def.id),
+                health = settings.serviceHealth(def.id),
+                healthOk = previous?.healthOk,
+                published = previous?.published.orEmpty(),
+            )
+        }.toMutableList()
+
+        // Processes started manually (terminal, adb, systemd-style) that have no service
+        // definition yet: show them as Detected so they can be adopted or killed.
+        val knownIds = defs.map { it.id }.toSet()
+        val detected = probe.procs.filter { p -> p.pid > 1 }
+            .flatMap { p -> ProcMatch.idsFor(p.cmd).map { id -> id to p } }
+            .distinctBy { (id, _) -> id }
+            .filter { (id, _) -> id !in knownIds }
+        for ((id, proc) in detected) {
+            services += ServiceUi(
+                id = id,
+                label = id,
+                detail = "manual · ${proc.name}",
+                port = probe.portOwners.entries.firstOrNull { it.value == proc.pid }?.key,
+                status = SvcStatus.RUNNING,
+                pid = proc.pid,
+                origin = "detected",
+                autoStart = false,
+            )
+        }
+        if (settings.getInt("bot_enabled", 1) == 1) {
+            services += ServiceUi(
+                id = "bot",
+                label = "Bot",
+                detail = "Telegram · long polling · " + bot.mode,
+                port = null,
+                status = if (TelegramBotService.running.value) SvcStatus.RUNNING else SvcStatus.STOPPED,
+                autoStart = settings.getInt("bot_enabled", 1) == 1,
+                origin = "managed",
+            )
+        }
+        val portByPid = probe.portOwners.entries.associate { (port, pid) -> pid to port }
+        val processes = probe.procs.sortedBy { it.pid }.map { p ->
+            ProcessUi(
+                pid = p.pid,
+                cmd = p.cmd.trim(),
+                port = portByPid[p.pid],
+                serviceId = ProcMatch.idsFor(p.cmd).firstOrNull { it in knownIds },
             )
         }
         _state.update {
             it.copy(
                 services = services,
-                running = probe.chrootPid != null,
+                processes = processes,
+                running = probe.chrootPid != null || probe.procs.isNotEmpty(),
                 chrootPid = probe.chrootPid,
+                rootGranted = true,
+                rootManager = Root.manager().orEmpty(),
                 rootfsPath = probe.rootfsPath,
                 rootfsReady = probe.rootfsReady,
+                osName = probe.osName ?: _state.value.osName,
                 phase = if (probe.rootfsReady) Rootfs.Phase.Ready else it.phase,
                 rebootAutostart = probe.rebootAutostart,
                 stackInstalled = if (probe.rootfsReady) fs.exists("root/.avps-stack") else false,
@@ -852,9 +1378,9 @@ class ServerController(private val ctx: Context) {
         }
         probe.hermesVersion?.let { version ->
             defs += ServiceDef(
-                "hermes", "Hermes AI", "Nous Research agent · port 8642", 8642,
+                "hermes", "Hermes AI", "Nous Research agent · gateway", null,
                 listOfNotNull(probe.hermesBin), autoStart = true,
-                endpoint = "http://127.0.0.1:8642",
+                endpoint = null,
             )
         }
         probe.nineRouterVersion?.let { version ->
@@ -866,6 +1392,32 @@ class ServerController(private val ctx: Context) {
         }
         if (token().isNotBlank()) {
             defs += ServiceDef("tunnel", "Cloudflare Tunnel", "Connector · token", null, listOf("cloudflared"), autoStart = true)
+        }
+        if (probe.tailscaleVersion != null) {
+            Root.mkdirs(paths.rootfsPath.trimEnd('/') + "/run/tailscale")
+            defs += ServiceDef("tailscaled", "Tailscale", "Mesh VPN · userspace", null,
+                listOf("tailscaled"), autoStart = true)
+        }
+        if (probe.ngrokVersion != null) {
+            defs += ServiceDef("ngrok", "ngrok", "Tunnels · :4040", 4040,
+                listOf("ngrok"), autoStart = false)
+        }
+        if (sharing.sambaInstalled()) {
+            defs += ServiceDef(
+                "samba", "Samba", "SMB shares · :${SharingManager.SAMBA_PORT}",
+                SharingManager.SAMBA_PORT, listOf("smbd"), autoStart = true,
+            )
+        }
+        if (sharing.fileHomeInstalled()) {
+            defs += ServiceDef(
+                "filehome", "FileHome", "Web files · :${SharingManager.FILEHOME_PORT}",
+                SharingManager.FILEHOME_PORT, listOf("filebrowser"), autoStart = true,
+                endpoint = "http://127.0.0.1:${SharingManager.FILEHOME_PORT}",
+            )
+        }
+        if (probe.paperVersion != null) {
+            defs += ServiceDef("paper", "PaperMC", "Minecraft · :25565", 25565,
+                listOf("java"), autoStart = true, endpoint = "http://127.0.0.1:25565")
         }
         for (project in projects.state.value.filter { it.enabled && it.hasProcess }) {
             defs += ServiceDef(
@@ -905,6 +1457,177 @@ class ServerController(private val ctx: Context) {
     }
 
     // ---- settings / misc ----------------------------------------------------------------
+
+    // ---- v2 features: Samba, FileHome, Telegram bot --------------------------------------
+
+    private fun secret(key: String): String =
+        runCatching { secrets.getString(key, "").orEmpty() }.getOrDefault("")
+
+    private fun putSecret(key: String, value: String) {
+        runCatching { secrets.edit().putString(key, value).apply() }
+    }
+
+    fun botToken(): String = secret("bot_token")
+    fun botAdminChatId(): String = secret("bot_admin_chat_id")
+    fun botApiKey(): String = secret("bot_ai_api_key")
+    fun sambaPassword(): String = secret("samba_password")
+    fun fileHomePassword(): String = secret("filehome_password")
+
+    fun enabledShares(): List<ShareEntry> {
+        val on = settings.getString("samba_shares", "root,sdcard").split(',').filter { it.isNotBlank() }.toSet()
+        return SharingManager.presets().filter { it.key in on }
+    }
+
+    fun installSamba() {
+        scope.launch {
+            if (!ensureReady()) return@launch
+            logActivity("Installing Samba…"); android.util.Log.i("AndroidVPS", "installSamba start")
+            withContext(Dispatchers.IO) {
+                sharing.installSamba().onFailure { logActivity("Samba install failed: ${it.message}"); android.util.Log.e("AndroidVPS", "installSamba fail", it) }
+            }
+            ensureServiceDefs()
+            reconcile()
+            refreshState()
+        }
+    }
+
+    /** Saves the Samba config, mounts the selected paths and restarts smbd. */
+    fun saveSamba(user: String, password: String, shares: List<String>, restart: Boolean = true) {
+        android.util.Log.i("AndroidVPS", "saveSamba user=$user shares=$shares")
+        scope.launch {
+            if (!ensureReady()) return@launch
+            settings.putString("samba_shares", shares.joinToString(","))
+            if (password.isNotBlank()) putSecret("samba_password", password)
+            settings.putString("samba_user", user.trim().ifBlank { "avps" })
+            val pw = password.ifBlank { sambaPassword() }
+            val entries = SharingManager.presets().filter { it.key in shares }
+            if (entries.isEmpty()) {
+                logActivity("Enable at least one Samba path"); android.util.Log.w("AndroidVPS", "no samba shares")
+                return@launch
+            }
+            val res = withContext(Dispatchers.IO) { sharing.configureSamba(entries, user, pw) }
+            if (res.isFailure) {
+                logActivity("Samba config failed: ${res.exceptionOrNull()?.message}"); android.util.Log.e("AndroidVPS", "saveSamba config", res.exceptionOrNull())
+                return@launch
+            }
+            ensureServiceDefs()
+            reconcile()
+            if (restart && _state.value.running) {
+                stopService("samba")
+                delay(600)
+                startService("samba")
+            }
+            refreshState()
+            logActivity("Samba saved"); android.util.Log.i("AndroidVPS", "saveSamba saved")
+        }
+    }
+
+    suspend fun installFileHome(root: String, user: String, password: String, activityLog: Boolean): Result<Unit> {
+        if (!ensureReady()) return Result.failure(IllegalStateException("Root is not ready"))
+        logActivity("Installing FileHome (FileBrowser Quantum)…"); android.util.Log.i("AndroidVPS", "installFileHome start")
+        val res = withContext(Dispatchers.IO) {
+            sharing.installFileHome(root, user, password, activityLog)
+        }
+        res.onFailure {
+            logActivity("FileHome install failed: ${it.message}")
+            android.util.Log.e("AndroidVPS", "installFileHome fail", it)
+        }.onSuccess {
+            settings.putString("filehome_root", root)
+            settings.putInt("filehome_activity", if (activityLog) 1 else 0)
+            settings.putString("filehome_user", user.trim().ifBlank { "avps" })
+            if (password.isNotBlank()) putSecret("filehome_password", password)
+        }
+        ensureServiceDefs()
+        reconcile()
+        refreshState()
+        return res
+    }
+
+    fun saveFileHome(root: String, user: String, password: String, activityLog: Boolean, restart: Boolean = true) {
+        scope.launch {
+            if (!ensureReady()) return@launch
+            settings.putString("filehome_root", root)
+            settings.putInt("filehome_activity", if (activityLog) 1 else 0)
+            if (password.isNotBlank()) putSecret("filehome_password", password)
+            settings.putString("filehome_user", user.trim().ifBlank { "avps" })
+            val pw = password.ifBlank { fileHomePassword() }
+            val res = withContext(Dispatchers.IO) { sharing.configureFileHome(root, user, pw, activityLog) }
+            if (res.isFailure) {
+                logActivity("FileHome config failed: ${res.exceptionOrNull()?.message}")
+                return@launch
+            }
+            ensureServiceDefs()
+            reconcile()
+            if (restart && _state.value.running) {
+                stopService("filehome")
+                delay(600)
+                startService("filehome")
+            }
+            refreshState()
+            logActivity("FileHome saved")
+        }
+    }
+
+    /** Persists bot settings; when [restart] is true the foreground service is restarted. */
+    fun saveBot(
+        enabled: Boolean,
+        mode: String,
+        token: String,
+        adminChatId: String,
+        bridge: Boolean,
+        model: String,
+        apiKey: String,
+        workdir: String,
+        notifyLifecycle: Boolean,
+        alertStorage: Boolean,
+        allowSystemCommands: Boolean,
+    ) {
+        settings.putInt("bot_enabled", if (enabled) 1 else 0)
+        settings.putString(BotEngine.MODE_KEY, mode)
+        settings.putInt("bot_hermes_bridge", if (bridge) 1 else 0)
+        settings.putString(BotEngine.MODEL_KEY, model)
+        settings.putString(BotEngine.WORKDIR_KEY, workdir.trim().ifBlank { "/root/hermes-workspace" })
+        settings.putInt("bot_notify_lifecycle", if (notifyLifecycle) 1 else 0)
+        settings.putInt("bot_alert_storage", if (alertStorage) 1 else 0)
+        settings.putInt("bot_allow_system_commands", if (allowSystemCommands) 1 else 0)
+        if (token.isNotBlank()) putSecret("bot_token", token.trim())
+        if (adminChatId.isNotBlank()) putSecret("bot_admin_chat_id", adminChatId.trim())
+        if (apiKey.isNotBlank()) putSecret("bot_ai_api_key", apiKey.trim())
+        TelegramBotService.stop(ctx)
+        if (enabled) {
+            scope.launch {
+                delay(700)
+                if (bot.token.isNotBlank() && bot.adminChatId.isNotBlank()) {
+                    TelegramBotService.start(ctx)
+                } else {
+                    logActivity("Bot token or admin chat ID is missing")
+                }
+                refreshState()
+            }
+        } else {
+            scope.launch { refreshState() }
+        }
+        logActivity(if (enabled) "Bot saved · ${mode}" else "Bot disabled")
+    }
+
+    /** Sends a test message through getMe + sendMessage and reports the result in activity. */
+    fun testBot() {
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val me = bot.getMe() ?: error("getMe failed — check the token")
+                    val chat = bot.adminChatId.toLongOrNull() ?: error("admin chat ID is not numeric")
+                    bot.sendLong(chat, "Test from AndroidVPS · @$me\nMode: ${bot.mode} · Model: ${bot.model}")
+                    me
+                }
+            }
+            logActivity(
+                if (res.isSuccess) "Bot OK · @${res.getOrNull()}"
+                else "Bot test failed: ${res.exceptionOrNull()?.message}"
+            )
+        }
+    }
+
 
     private suspend fun ensureReady(): Boolean {
         if (!Root.hasShell()) {
@@ -958,6 +1681,11 @@ class ServerController(private val ctx: Context) {
     }
 
     fun setSshEnabled(enabled: Boolean) {
+        if (enabled && !lastProbe.hasSsh) {
+            _state.update { it.copy(error = "OpenSSH is not installed in Debian") }
+            logActivity("SSH not enabled: OpenSSH is not installed in Debian")
+            return
+        }
         settings.sshEnabled = enabled
         _state.update { it.copy(sshEnabled = enabled) }
         ensureServiceDefs()
@@ -1188,6 +1916,6 @@ class ServerController(private val ctx: Context) {
     }
 
     companion object {
-        private const val PROBE_INTERVAL = 5_000L
+        private const val PROBE_INTERVAL = 2_000L
     }
 }

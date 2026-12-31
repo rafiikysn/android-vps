@@ -1,10 +1,14 @@
 package com.karuhundeveloper.androidvps.core
 
 import android.util.Base64
-import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.BufferedReader
 import java.io.File
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 /** Exit code plus merged stdout/stderr of one root command. */
 data class RootResult(val code: Int, val lines: List<String>) {
@@ -18,39 +22,187 @@ data class RootResult(val code: Int, val lines: List<String>) {
 /**
  * The only entry point for privileged work.
  *
- * Everything goes through libsu, which keeps one `su` session alive and asks
- * Magisk/KernelSU/APatch for the grant exactly once. No `Runtime.exec("su")` anywhere: a raw
- * su spawn loses the exit code when the root manager rewrites the command and leaks a
- * process per call.
+ * The root manager is whatever the user actually installed: Magisk, KernelSU, KernelSU-Next,
+ * APatch or a plain su binary. None of them is assumed. `su` is tried from PATH first, then the
+ * literal paths each manager uses, because APatch and KernelSU resolve `/system/bin/su` through
+ * a kernel redirect that only succeeds on exec, not on stat.
+ *
+ * One long-lived root shell is kept so a probe costs a single round trip. A timed-out or dead
+ * shell is thrown away and re-created on the next request instead of being cached as
+ * "no root", which is how a slow grant dialog used to leave the app stuck without root.
  */
 object Root {
 
-    /** True once the root manager has granted this app. Never prompts. */
-    fun isRoot(): Boolean = runCatching { Shell.isAppGrantedRoot() == true }.getOrDefault(false)
+    private val candidates = listOf(
+        "su",
+        "/system/bin/su",
+        "/data/adb/ksu/bin/su",
+        "/data/adb/ap/bin/su",
+        "/data/adb/magisk/su",
+        "/debug_ramdisk/su",
+        "/system/xbin/su",
+        "/sbin/su",
+        "/su/bin/su",
+    )
 
-    /** True when a shell is usable right now (a grant that was revoked returns false). */
-    fun hasShell(): Boolean = runCatching {
-        val shell = Shell.getShell()
-        shell.isRoot && shell.isAlive
-    }.getOrDefault(false)
+    @Volatile private var suPath: String? = null
+    @Volatile private var managerName: String = ""
+    @Volatile private var shell: Proc? = null
+    private val lock = Any()
+    private var lastFailure = 0L
+    const val EOF_LINE = "__AVPS_SHELL_EOF__"
+
+    /** The manager that granted root, or null when nothing is granted yet. */
+    fun manager(): String? = managerName.ifBlank { null }
+
+    /** Path of the su binary/hook that worked, for the diagnostics card. */
+    fun suBinary(): String? = suPath
+
+    private class Proc(val process: Process) {
+        val stdin = OutputStreamWriter(process.outputStream, Charsets.UTF_8)
+        val queue = LinkedBlockingQueue<String>()
+        @Volatile var dead = false
+
+        init {
+            Thread({
+                try {
+                    BufferedReader(InputStreamReader(process.inputStream, Charsets.UTF_8)).use { r ->
+                        while (true) {
+                            val line = r.readLine() ?: break
+                            queue.put(line)
+                        }
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    dead = true
+                    runCatching { queue.put(Root.EOF_LINE) }
+                }
+            }, "avps-root-reader").apply { isDaemon = true }.start()
+        }
+
+        fun write(text: String): Boolean = runCatching {
+            stdin.write(text)
+            stdin.flush()
+            true
+        }.getOrDefault(false)
+
+        fun kill() {
+            runCatching { process.destroyForcibly() }
+            dead = true
+        }
+    }
+
+    /** True when a shell is usable right now. Never prompts and never blocks. */
+    fun hasShell(): Boolean {
+        val p = shell ?: return false
+        return !p.dead && p.process.isAlive
+    }
 
     /**
-     * Asks the root manager for a grant, showing the Magisk/KSU/APatch prompt when needed.
+     * Asks the root manager for a grant, showing the Magisk/KernelSU/APatch prompt when needed.
      * Blocks while the user answers, so it must not run on the main thread.
      */
     suspend fun requestRoot(): Boolean = withContext(Dispatchers.IO) {
         if (hasShell()) return@withContext true
-        runCatching {
-            Shell.getShell().isRoot
-        }.getOrDefault(false)
+        ensureShell(prompt = true)
+        hasShell()
     }
 
-    fun exec(command: String): RootResult = runCatching {
-        val result = Shell.cmd(command).exec()
-        RootResult(result.code, result.out)
-    }.getOrElse { error ->
-        RootResult(-1, listOf("!! ${error.message ?: error.javaClass.simpleName}"))
+    /** True once the root manager has granted this app (kept for callers that only need a bool). */
+    fun isRoot(): Boolean = hasShell()
+
+    private fun ensureShell(prompt: Boolean = true): Boolean = synchronized(lock) {
+        if (hasShell()) return true
+        shell?.let { it.kill() }
+        shell = null
+
+        for (candidate in candidates) {
+            val timeout = if (candidate == "su" || candidate == "/system/bin/su") 120_000L else 12_000L
+            when (startOn(candidate, timeout)) {
+                Grant.GRANTED -> return true
+                // A su that launched and was denied/exited is the device's su: do not loop on
+                // the other paths, that would only pop the manager dialog again.
+                Grant.ANSWERED -> break
+                Grant.MISSING -> Unit
+            }
+        }
+        lastFailure = System.currentTimeMillis()
+        false
     }
+
+    private enum class Grant { GRANTED, ANSWERED, MISSING }
+
+    private fun startOn(candidate: String, timeoutMs: Long): Grant {
+        val process = runCatching {
+            ProcessBuilder(candidate, "-c", "sh").redirectErrorStream(false).start()
+        }.getOrNull() ?: return Grant.MISSING
+        val proc = Proc(process)
+        shell = proc
+        val probe = run(
+            proc,
+            "id -u; [ -d /data/adb/ap ] && echo avps:APatch; " +
+                "[ -d /data/adb/ksu ] && echo avps:KernelSU; " +
+                "[ -d /data/adb/magisk ] && echo avps:Magisk; true",
+            timeoutMs,
+        )
+        val uid = probe.lines.firstOrNull { it.trim().toIntOrNull() != null }?.trim()
+        if (probe.code == 0 && uid == "0") {
+            suPath = candidate
+            managerName = probe.lines.firstOrNull { it.startsWith("avps:") }
+                ?.removePrefix("avps:")?.trim().orEmpty()
+            return Grant.GRANTED
+        }
+        proc.kill()
+        shell = null
+        return Grant.ANSWERED
+    }
+
+    private fun run(proc: Proc, command: String, timeoutMs: Long): RootResult {
+        val mark = "__AVPS_DONE_${System.nanoTime()}_"
+        val payload = "{\n$command\n} 2>&1\necho\necho $mark\$?\n"
+        if (!proc.write(payload)) return RootResult(-1, listOf("!! shell write failed"))
+        val out = ArrayList<String>()
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0) {
+                proc.kill()
+                shell = null
+                return RootResult(-1, out + "!! timeout after ${timeoutMs}ms")
+            }
+            val line = proc.queue.poll(remaining, TimeUnit.MILLISECONDS) ?: continue
+            if (line == Root.EOF_LINE) {
+                proc.kill()
+                shell = null
+                return RootResult(-2, out + "!! root shell exited")
+            }
+            if (line.contains(mark)) {
+                val tail = line.substringAfter(mark).trim()
+                val code = tail.toIntOrNull() ?: -1
+                val head = line.substringBefore(mark).trimEnd()
+                if (head.isNotEmpty()) out += head
+                return RootResult(code, out)
+            }
+            out += line
+        }
+    }
+
+    fun exec(command: String, timeoutMs: Long = 30_000): RootResult = synchronized(lock) {
+        val proc = shell
+        if (proc == null || proc.dead || !proc.process.isAlive) {
+            return RootResult(-1, listOf("!! no root shell"))
+        }
+        val t0 = System.currentTimeMillis()
+        val out = run(proc, command, timeoutMs)
+        val ms = System.currentTimeMillis() - t0
+        if (ms > 2_000 || !out.ok) {
+            android.util.Log.i("AndroidVPS", "root exec ${ms}ms code=${out.code} ${command.take(110).replace('\n', ' ')}")
+        }
+        out
+    }
+
+    /** Re-create the shared su shell if it died between commands. Blocks; call from IO only. */
+    fun reconnect(): Boolean = synchronized(lock) { ensureShell(prompt = true) }
 
     /** Absolute path or plain token, single-quoted for the root shell. */
     fun q(value: String): String {
@@ -115,36 +267,50 @@ object Root {
      */
     fun killTree(pid: Int): Int {
         if (pid <= 1) return 0
-        val result = exec(
-            """
-            for round in 1 2 3; do
-              for p in /proc/[0-9]*; do
-                q=${'$'}{p#/proc/}
-                pp=$(sed 's/^.*) //' ${'$'}p/stat 2>/dev/null | cut -d' ' -f2)
-                [ "${'$'}pp" = "$pid" ] && kill -9 ${'$'}q 2>/dev/null
-              done
-              kill -9 -$pid 2>/dev/null
-              kill -9 $pid 2>/dev/null
-            done
+        val script = """
+            TARGET=${pid}
+            PS=/data/local/tmp/.avps-kill-${'$'}${'$'}.txt
+            TR=/data/local/tmp/.avps-tree-${'$'}${'$'}.txt
+            ps -A -o PID,PPID > "${'$'}PS" 2>/dev/null
+            awk -v root="${'$'}TARGET" '
+              { par[${'$'}1]=${'$'}2; kids[${'$'}2]=kids[${'$'}2] " " ${'$'}1 }
+              END {
+                print root
+                n=1; list[1]=root; seen[root]=1
+                for(i=1;i<=n;i++){
+                  m=split(kids[list[i]], a, " ")
+                  for(j=1;j<=m;j++){
+                    p=a[j]
+                    if(p != "" && !(p in seen)){
+                      seen[p]=1; n++; list[n]=p; print p
+                    }
+                  }
+                }
+              }' "${'$'}PS" > "${'$'}TR"
+            while read -r p; do
+              kill -9 "${'$'}p" 2>/dev/null
+            done < "${'$'}TR"
+            kill -9 -"${'$'}TARGET" 2>/dev/null
+            rm -f "${'$'}PS" "${'$'}TR"
             echo ok
-            """.trimIndent(),
-        )
-        return if (result.ok) 1 else 0
+        """.trimIndent()
+        return if (Root.exec(script).ok) 1 else 0
     }
 
     /**
      * Spawns an interactive root shell for the terminal tab.
      *
-     * libsu 5's core module runs a command and hands back its output once it finishes: it has
-     * no duplex stream, so a PTY cannot be driven through it. By the time this is called the
-     * grant already exists (see [requestRoot]) and libsu reported success; the terminal then
-     * spawns the granted `su` binary directly, because a terminal needs byte-level streaming
-     * in both directions. Ordinary commands and installs never take this path.
+     * A terminal needs byte-level streaming in both directions, so it spawns the granted `su`
+     * binary directly. Ordinary commands and installs go through [exec].
      */
     fun interactiveShell(command: String): Process? {
         if (!hasShell()) return null
-        val candidates = listOf("/system/bin/su", "/system/xbin/su", "/debug_ramdisk/su", "/sbin/su")
-        val su = candidates.firstOrNull { File(it).exists() } ?: "su"
+        val preferred = suPath
+        val list = listOfNotNull(preferred) + listOf(
+            "su", "/system/bin/su", "/system/xbin/su", "/debug_ramdisk/su",
+            "/data/adb/ksu/bin/su", "/data/adb/ap/bin/su", "/data/adb/magisk/su", "/sbin/su",
+        )
+        val su = list.firstOrNull { it == "su" || File(it).exists() } ?: "su"
         return runCatching {
             ProcessBuilder(su, "-c", command)
                 .redirectErrorStream(true)

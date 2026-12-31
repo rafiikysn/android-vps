@@ -35,6 +35,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import com.karuhundeveloper.androidvps.ui.theme.vpsColors
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -124,9 +125,9 @@ fun ProjectsScreen(
                 )
                 Spacer(Modifier.width(8.dp))
                 TextButton(onClick = { showCreate = true }) {
-                    Icon(Icons.Outlined.Add, contentDescription = null, tint = Accent, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("New", color = Accent)
+                    Text("New", color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -145,16 +146,16 @@ fun ProjectsScreen(
             if (projects.isEmpty()) {
                 item {
                     Panel {
-                        Text("No projects yet", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text("No projects yet", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                         Spacer(Modifier.height(6.dp))
                         Text(
                             "Create a PHP site, a Node app, a static page or a queue worker. Each project gets its own port and generated server config.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(12.dp))
                         TextButton(onClick = { showCreate = true }) {
-                            Text("Create the first project", color = Accent)
+                            Text("Create the first project", color = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }
@@ -186,14 +187,14 @@ fun ProjectsScreen(
                         Text(
                             if (busy != null) "Working…" else "Last project operation",
                             style = MaterialTheme.typography.titleMedium,
-                            color = TextPrimary,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                         if (busy != null) {
                             Spacer(Modifier.height(10.dp))
                             LinearProgressIndicator(
                                 modifier = Modifier.fillMaxWidth(),
-                                color = Accent,
-                                trackColor = TextSecondary.copy(alpha = 0.15f),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f),
                             )
                         }
                         Spacer(Modifier.height(10.dp))
@@ -237,17 +238,17 @@ fun ProjectsScreen(
                     removeTarget = null
                     controller.projects.remove(project.id)
                 }) {
-                    Text("Remove", color = Danger)
+                    Text("Remove", color = vpsColors().bad)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { removeTarget = null }) {
-                    Text("Cancel", color = TextSecondary)
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
-            containerColor = SurfaceRaised,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -276,7 +277,7 @@ private fun ProjectCard(
             StatusDot(status, 10.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(project.name, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Text(project.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                 Text(
                     buildString {
                         append(project.runtime.label)
@@ -286,7 +287,7 @@ private fun ProjectCard(
                         if (project.storage == ProjectStorage.SHARED) append(" · shared")
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             StatusPill(status)
@@ -296,21 +297,21 @@ private fun ProjectCard(
         Text(
             project.path,
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-            color = TextSecondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
         if (project.storage == ProjectStorage.SHARED) {
             Text(
                 controller.projects.hostPath(project),
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                color = Accent.copy(alpha = 0.8f),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
                 maxLines = 1,
             )
             if (project.runtime == ProjectRuntime.NODE || project.runtime == ProjectRuntime.PYTHON) {
                 Text(
                     "Dependencies (node_modules/.venv) are kept in app storage",
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -319,7 +320,7 @@ private fun ProjectCard(
             Text(
                 project.command,
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
             )
         }
@@ -328,7 +329,7 @@ private fun ProjectCard(
             Text(
                 "web root: ${project.webRoot}",
                 style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (diskBytes != null) {
@@ -336,22 +337,22 @@ private fun ProjectCard(
             Text(
                 "${bytes(diskBytes)} on disk",
                 style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
         if (project.urlPort != null && status == SvcStatus.RUNNING) {
             val host = state.localIp ?: "127.0.0.1"
             TextButton(onClick = { openUrl(context, "http://$host:${project.port}") }) {
-                Icon(Icons.Outlined.OpenInNew, contentDescription = null, tint = Accent, modifier = Modifier.size(16.dp))
+                Icon(Icons.Outlined.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("http://$host:${project.port}", color = Accent)
+                Text("http://$host:${project.port}", color = MaterialTheme.colorScheme.primary)
             }
             health?.let { probe ->
                 val color = when (probe.up) {
-                    true -> Success
-                    false -> Danger
-                    null -> TextSecondary
+                    true -> vpsColors().ok
+                    false -> vpsColors().bad
+                    null -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
                 Text(
                     when {
@@ -379,25 +380,25 @@ private fun ProjectCard(
                         status == SvcStatus.ERROR -> "Retry"
                         else -> "Start"
                     },
-                    color = if (running) Danger else Accent,
+                    color = if (running) vpsColors().bad else MaterialTheme.colorScheme.primary,
                 )
             }
             if (project.enabled) {
                 TextButton(onClick = { controller.projects.restart(project.id) }) {
-                    Text("Restart", color = TextSecondary)
+                    Text("Restart", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             TextButton(onClick = onToggleLogs) {
-                Text(if (expanded) "Hide logs" else "Logs", color = TextSecondary)
+                Text(if (expanded) "Hide logs" else "Logs", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             TextButton(onClick = onTerminal) {
-                Text("Terminal", color = TextSecondary)
+                Text("Terminal", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             TextButton(onClick = onEdit) {
-                Text("Edit", color = Accent)
+                Text("Edit", color = MaterialTheme.colorScheme.primary)
             }
             TextButton(onClick = onRemove) {
-                Text("Remove", color = Danger)
+                Text("Remove", color = vpsColors().bad)
             }
         }
 
@@ -411,7 +412,7 @@ private fun ProjectCard(
                 Text(
                     "Worker output: /root/.avps/logs/${project.slug}.log",
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -492,12 +493,12 @@ private fun ProjectDialog(
                     Text(
                         "${runtime.label} · ${project?.path.orEmpty()}",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextPrimary,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         "Runtime and folder cannot change. Create a new project for a different runtime.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -523,13 +524,13 @@ private fun ProjectDialog(
                     Text(
                         "${project?.storage?.label.orEmpty()} · ${project?.path.orEmpty()}",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextPrimary,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     project?.let {
                         Text(
                             controller.projects.hostPath(it),
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            color = TextSecondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 } else {
@@ -559,7 +560,7 @@ private fun ProjectDialog(
                             "Files live inside Debian at /root/projects/<folder>."
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (storage == ProjectStorage.SHARED &&
                         (runtime == ProjectRuntime.NODE || runtime == ProjectRuntime.PYTHON)
@@ -568,7 +569,7 @@ private fun ProjectDialog(
                             "node_modules and .venv are kept in app storage so symlinks work; " +
                                 "the rest of the project stays visible on shared storage.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     if (storage == ProjectStorage.SHARED && !sharedReady) {
@@ -579,11 +580,11 @@ private fun ProjectDialog(
                                 "Shared project storage needs Android 11 or newer."
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = Danger,
+                            color = vpsColors().bad,
                         )
                         if (controller.projects.sharedStorageSupported()) {
                             TextButton(onClick = { openAllFilesAccess(context) }) {
-                                Text("Allow all-files access", color = Accent)
+                                Text("Allow all-files access", color = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
@@ -595,7 +596,7 @@ private fun ProjectDialog(
                         Text(
                             "No ${runtime.label} version installed. Add one in Services → Runtimes.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Danger,
+                            color = vpsColors().bad,
                         )
                     } else {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -615,7 +616,7 @@ private fun ProjectDialog(
                         Text(
                             "Site mode uses the default PHP-FPM version; change it in Runtimes.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -639,7 +640,7 @@ private fun ProjectDialog(
                         Text(
                             "PM2 is installed with a Node version from Runtimes. Use Direct for now.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Danger,
+                            color = vpsColors().bad,
                         )
                     }
                 }
@@ -656,7 +657,7 @@ private fun ProjectDialog(
                         "Ports 1024–65535. 8080, 3000, 2222, 3306 and 5432 are reserved. " +
                             "Changing it restarts the project.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
@@ -674,7 +675,7 @@ private fun ProjectDialog(
                             "Use . for the project root, or a subfolder such as dist."
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
                     FieldLabel("Start command")
@@ -695,7 +696,7 @@ private fun ProjectDialog(
                                     "npm run dev, pnpm run dev, node server.js, php artisan serve --port={port}."
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
@@ -709,12 +710,12 @@ private fun ProjectDialog(
                     Text(
                         "When set, the app clones into the selected project folder instead of writing a starter app.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
                 error?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium, color = Danger)
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = vpsColors().bad)
                 }
             }
         },
@@ -748,23 +749,23 @@ private fun ProjectDialog(
                     if (failure == null) onDismiss() else error = failure
                 },
             ) {
-                Text(if (isEdit) "Save" else "Create", color = Accent)
+                Text(if (isEdit) "Save" else "Create", color = MaterialTheme.colorScheme.primary)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
+                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
-        containerColor = SurfaceRaised,
-        titleContentColor = TextPrimary,
-        textContentColor = TextSecondary,
+        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 
 @Composable
 private fun FieldLabel(text: String) {
-    Text(text.uppercase(), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+    Text(text.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -779,15 +780,15 @@ private fun ProjectField(
         onValueChange = onValueChange,
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
-        placeholder = { Text(placeholder, color = TextSecondary.copy(alpha = 0.7f)) },
+        placeholder = { Text(placeholder, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)) },
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         shape = RoundedCornerShape(10.dp),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = Accent,
-            unfocusedBorderColor = Line,
-            focusedContainerColor = Surface,
-            unfocusedContainerColor = Surface,
-            cursorColor = Accent,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+            focusedContainerColor = MaterialTheme.colorScheme.surface,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+            cursorColor = MaterialTheme.colorScheme.primary,
         ),
     )
 }
@@ -803,15 +804,15 @@ private fun ChoiceChip(
         label,
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(if (selected) Accent else Surface)
-            .border(1.dp, if (selected) Accent else Line, RoundedCornerShape(8.dp))
+            .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
+            .border(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         style = MaterialTheme.typography.labelSmall,
         color = when {
-            !enabled -> TextSecondary.copy(alpha = 0.45f)
+            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
             selected -> com.karuhundeveloper.androidvps.ui.theme.AccentInk
-            else -> TextPrimary
+            else -> MaterialTheme.colorScheme.onSurface
         },
     )
 }
