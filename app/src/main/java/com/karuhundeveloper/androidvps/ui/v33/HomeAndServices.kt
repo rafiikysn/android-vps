@@ -163,20 +163,38 @@ fun HomeScreenV33(
                 }
             }
             Spacer(Modifier.height(6.dp))
-            Text(
-                when {
-                    !hasRoot -> "Grant superuser access for AndroidVPS in your root manager, then come back."
-                    !hasRootfs -> "Install Debian, or adopt the Linux chroot already on this device."
-                    else -> "${state.osName.ifBlank { "Linux" }} · ${state.rootfsPath}" +
-                        (state.localIp?.let { " · $it" } ?: "")
-                },
-                fontSize = 12.sp,
-                fontFamily = if (hasRoot && hasRootfs) FontFamily.Monospace else FontFamily.Default,
-                color = c.muted,
-            )
-            if (hasRoot && hasRootfs && state.rootManager.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text("Root · ${state.rootManager}", fontSize = 11.sp, color = c.muted)
+            if (hasRoot && hasRootfs) {
+                Text(
+                    state.osName.ifBlank { "Linux" },
+                    fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = c.text,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    state.rootfsPath,
+                    fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = c.muted,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                if (state.localIp != null || state.rootManager.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        state.localIp?.let { V33Pill("LAN · $it") }
+                        if (state.rootManager.isNotBlank()) {
+                            V33Pill("Root · ${state.rootManager}")
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    when {
+                        !hasRoot -> "Grant superuser access for AndroidVPS in your root manager, then come back."
+                        else -> "Install Debian, or adopt the Linux chroot already on this device."
+                    },
+                    fontSize = 12.sp, color = c.muted,
+                )
             }
             if (!hasRootfs && state.installing) {
                 Spacer(Modifier.height(12.dp))
@@ -240,41 +258,36 @@ fun HomeScreenV33(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
                     !hasRoot -> {
-                        Box(Modifier.weight(1f)) {
-                            V33Button("Grant root access", primary = true) {
-                                controller.requestRootAccess()
-                            }
+                        V33Button("Grant root access", primary = true, modifier = Modifier.weight(1f)) {
+                            controller.requestRootAccess()
                         }
-                        Box(Modifier.weight(1f)) {
-                            V33Button("Details", primary = false) { onSettings() }
-                        }
+                        V33Button("Details", primary = false, modifier = Modifier.weight(1f)) { onSettings() }
                     }
                     !hasRootfs -> {
                         val failed = state.phase is com.karuhundeveloper.androidvps.core.Rootfs.Phase.Failed
-                        Box(Modifier.weight(1f)) {
-                            V33Button(
-                                when {
-                                    state.installing -> "Installing…"
-                                    failed -> "Retry install"
-                                    else -> "Install Debian"
-                                },
-                                primary = true,
-                            ) {
-                                if (!state.installing) controller.installRootfs()
-                            }
+                        V33Button(
+                            when {
+                                state.installing -> "Installing…"
+                                failed -> "Retry install"
+                                else -> "Install Debian"
+                            },
+                            primary = true,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            if (!state.installing) controller.installRootfs()
                         }
-                        Box(Modifier.weight(1f)) {
-                            V33Button("Rescan", primary = false) {
-                                if (!state.installing) controller.rescanRootfs()
-                            }
+                        V33Button("Rescan", primary = false, modifier = Modifier.weight(1f)) {
+                            if (!state.installing) controller.rescanRootfs()
                         }
                     }
                     else -> {
-                        Box(Modifier.weight(1f)) {
-                            V33Button(if (state.running) "Stop server" else "Start server",
-                                primary = !state.running, danger = state.running) {
-                                if (state.running) controller.stopAll() else controller.startAll()
-                            }
+                        V33Button(
+                            if (state.running) "Stop server" else "Start server",
+                            primary = !state.running,
+                            danger = state.running,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (state.running) controller.stopAll() else controller.startAll()
                         }
                     }
                 }
@@ -322,6 +335,22 @@ fun HomeScreenV33(
         }
 
         Spacer(Modifier.height(16.dp))
+        val loc = java.util.Locale.US
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            KpiTile("CPU", String.format(loc, "%.0f%%", metrics.cpuPercent), Modifier.weight(1f))
+            KpiTile("RAM", String.format(loc, "%.1f / %.1f GB",
+                metrics.memUsed / 1024f / 1024f / 1024f,
+                metrics.memTotal / 1024f / 1024f / 1024f), Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            KpiTile("DISK", String.format(loc, "%.1f / %.1f GB",
+                metrics.diskUsed / 1024f / 1024f / 1024f,
+                metrics.diskTotal / 1024f / 1024f / 1024f), Modifier.weight(1f))
+            KpiTile("NETWORK", String.format(loc, "↓ %.0f KB/s", metrics.rxRate / 1024f), Modifier.weight(1f))
+        }
+
+        Spacer(Modifier.height(16.dp))
         if (editTiles) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Tap × to remove", fontSize = 12.sp, color = c.muted)
@@ -334,29 +363,29 @@ fun HomeScreenV33(
             for (id in tiles) {
                 val (label, icon) = SCREEN_TILES[id] ?: (id to serviceTileIcon(id))
                 Box(
-                    modifier = Modifier.weight(1f).height(88.dp)
-                        .clip(RoundedCornerShape(20.dp)).background(c.surface)
+                    modifier = Modifier.weight(1f).height(74.dp)
+                        .clip(RoundedCornerShape(18.dp)).background(c.surface)
                         .combinedClickable(
                             onClick = { if (!editTiles) openTile(id, onNavigate, controller) },
                             onLongClick = { editTiles = true },
                         ),
                 ) {
-                    Column(Modifier.fillMaxSize().padding(12.dp)) {
+                    Column(Modifier.fillMaxSize().padding(10.dp)) {
                         Box(
-                            Modifier.size(34.dp).clip(RoundedCornerShape(11.dp))
+                            Modifier.size(30.dp).clip(RoundedCornerShape(10.dp))
                                 .background(c.surface2),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(icon, contentDescription = null,
-                                modifier = Modifier.size(18.dp), tint = c.accent)
+                                modifier = Modifier.size(16.dp), tint = c.accent)
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        Spacer(Modifier.height(6.dp))
+                        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
                             color = c.text, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
                     if (editTiles) {
                         Box(
-                            Modifier.align(Alignment.TopEnd).padding(8.dp).size(22.dp)
+                            Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp)
                                 .clip(RoundedCornerShape(8.dp)).background(c.surface2)
                                 .clickable {
                                     val next = tiles.filter { it != id }
@@ -371,38 +400,22 @@ fun HomeScreenV33(
                 }
             }
             Box(
-                modifier = Modifier.weight(1f).height(88.dp)
-                    .clip(RoundedCornerShape(20.dp)).background(c.surface)
+                modifier = Modifier.weight(1f).height(74.dp)
+                    .clip(RoundedCornerShape(18.dp)).background(c.surface)
                     .clickable { showAdd = true },
             ) {
-                Column(Modifier.fillMaxSize().padding(12.dp)) {
+                Column(Modifier.fillMaxSize().padding(10.dp)) {
                     Box(
-                        Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(c.surface2),
+                        Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(c.surface2),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(Icons.Outlined.Add, contentDescription = null,
-                            modifier = Modifier.size(18.dp), tint = c.accent)
+                            modifier = Modifier.size(16.dp), tint = c.accent)
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Text("Add", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = c.text)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Add", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = c.text)
                 }
             }
-        }
-
-        Spacer(Modifier.height(16.dp))
-        val loc = java.util.Locale.US
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            KpiTile("CPU", String.format(loc, "%.0f%%", metrics.cpuPercent), Modifier.weight(1f))
-            KpiTile("RAM", String.format(loc, "%.1f GB / %.1f GB",
-                metrics.memUsed / 1024f / 1024f / 1024f,
-                metrics.memTotal / 1024f / 1024f / 1024f), Modifier.weight(1f))
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            KpiTile("DISK", String.format(loc, "%.1f GB / %.1f GB",
-                metrics.diskUsed / 1024f / 1024f / 1024f,
-                metrics.diskTotal / 1024f / 1024f / 1024f), Modifier.weight(1f))
-            KpiTile("NETWORK", String.format(loc, "%.0f KB/s ↓", metrics.rxRate / 1024f), Modifier.weight(1f))
         }
 
         Spacer(Modifier.height(20.dp))
@@ -427,9 +440,9 @@ fun HomeScreenV33(
                     )
                 }
             } else {
-                state.services.take(7).forEach { svc ->
+                state.services.take(4).forEach { svc ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 16.dp)
+                        modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp)
                             .clickable { onNavigate("services") },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -442,6 +455,19 @@ fun HomeScreenV33(
                                 Text(svc.detail, fontSize = 10.5.sp, color = c.muted, maxLines = 1)
                             }
                         }
+                        Text("›", fontSize = 20.sp, color = c.muted)
+                    }
+                }
+                if (state.services.size > 4) {
+                    V33Divider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 16.dp)
+                            .clickable { onNavigate("services") },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("View all ${state.services.size} services", fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold, color = c.accent2)
+                        Spacer(Modifier.weight(1f))
                         Text("›", fontSize = 20.sp, color = c.muted)
                     }
                 }
@@ -489,10 +515,10 @@ private fun openTile(id: String, onNavigate: (String) -> Unit, controller: Serve
 @Composable
 private fun KpiTile(label: String, value: String, modifier: Modifier) {
     val c = vpsColors()
-    V33Card(modifier, padding = 14.dp) {
-        Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = c.muted)
-        Spacer(Modifier.height(6.dp))
-        Text(value, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.text, maxLines = 1)
+    V33Card(modifier, padding = 13.dp) {
+        Text(label, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = c.muted)
+        Spacer(Modifier.height(5.dp))
+        Text(value, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = c.text, maxLines = 1)
     }
 }
 
