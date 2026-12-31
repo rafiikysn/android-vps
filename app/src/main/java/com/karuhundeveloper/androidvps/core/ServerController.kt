@@ -1435,6 +1435,35 @@ class ServerController(private val ctx: Context) {
                 autoStart = false,
             )
         }
+        // Generic auto-discovery: any chroot process listening on a TCP port that has no
+        // definition or ProcMatch rule appears as a Detected app on the first probe
+        // (hand-started services such as AI Pocket included), ready to Open/Publish/Adopt.
+        val managedPorts = defs.mapNotNull { it.port }.toSet()
+        val runningPids = services.mapNotNull { it.pid }.toSet()
+        val generic = probe.portOwners.entries
+            .filter { (port, pid) ->
+                port !in managedPorts && pid !in runningPids && pid > 1 &&
+                    probe.procs.any { p ->
+                        p.pid == pid && ProcMatch.idsFor(p.cmd).isEmpty() &&
+                            !p.cmd.contains("androidvps", ignoreCase = true)
+                    }
+            }
+            .sortedBy { it.key }
+        for ((port, pid) in generic) {
+            if (services.any { it.port == port }) continue
+            val proc = probe.procs.firstOrNull { it.pid == pid } ?: continue
+            val name = detectedAppName(probe, pid, proc.name)
+            services += ServiceUi(
+                id = "det-$port",
+                label = name,
+                detail = "auto-detected · ${proc.name} · :$port",
+                port = port,
+                status = SvcStatus.RUNNING,
+                pid = pid,
+                origin = "detected",
+                autoStart = false,
+            )
+        }
         if (settings.getInt("bot_enabled", 1) == 1) {
             services += ServiceUi(
                 id = "bot",
@@ -1553,6 +1582,18 @@ class ServerController(private val ctx: Context) {
             defs += ServiceDef(
                 "aipocket", "AI Pocket", "Web app · port 8080", 8080,
                 listOf("python3"), autoStart = true, endpoint = "http://127.0.0.1:8080",
+            )
+        }
+        // Apps adopted from generic auto-detection keep a det-<port> definition on disk.
+        for (id in probe.definitions.filter { it.startsWith("det-") }) {
+            if (defs.any { it.id == id }) continue
+            val port = id.removePrefix("det-").toIntOrNull()
+            val pid = port?.let { probe.portOwners[it] }
+            val label = detectedAppName(probe, pid, "App")
+            defs += ServiceDef(
+                id, label, "Adopted app · port ${port ?: 0}", port,
+                emptyList(), autoStart = true,
+                endpoint = port?.let { "http://127.0.0.1:$it" },
             )
         }
         if (probe.paperVersion != null) {
@@ -2242,4 +2283,21 @@ class ServerController(private val ctx: Context) {
     companion object {
         private const val PROBE_INTERVAL = 2_000L
     }
+}
+
+/** Friendly name for an auto-detected app: project folder first, executable name otherwise. */
+private fun detectedAppName(probe: Probe, pid: Int?, fallback: String): String {
+    val cwd = pid?.let { probe.cwdByPid[it] }.orEmpty()
+    val rel = cwd.removePrefix(probe.rootfsPath.trimEnd('/')).trim('/')
+    val dir = rel.substringAfterLast('/').takeIf {
+        it.isNotBlank() && it !in setOf("root", "tmp", "data", "debian", "home", "var", "usr")
+    }
+    val raw = dir ?: fallback.substringBefore('.').ifBlank { "app" }
+    val upper = setOf("ai", "api", "vps", "ui", "cli", "ip", "http", "https", "ssh", "dns", "db", "sql", "vpn", "mc")
+    return raw.split('-', '_', ' ', '.')
+        .filter { it.isNotBlank() }
+        .joinToString(" ") { w ->
+            if (w.lowercase() in upper) w.uppercase() else w.replaceFirstChar { it.uppercaseChar() }
+        }
+        .ifBlank { "App" }
 }

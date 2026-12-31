@@ -617,7 +617,7 @@ fun ServicesScreenV33(state: ServerState, controller: ServerController, onOpenTe
         }.joinToString(" · ")
         if (meta.isNotEmpty()) Text(meta, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.muted)
 
-        if (s.status == SvcStatus.RUNNING && s.origin != "detected") {
+        if (s.status == SvcStatus.RUNNING) {
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 s.port?.let { port ->
@@ -631,7 +631,9 @@ fun ServicesScreenV33(state: ServerState, controller: ServerController, onOpenTe
                 if (s.port != null) {
                     V33Chip("Publish", Icons.Outlined.Cloud, selected = true) { showPublish = true }
                 }
-                V33Chip("Shell", Icons.Outlined.Terminal) { selected = null; onOpenTerminal() }
+                if (s.origin != "detected") {
+                    V33Chip("Shell", Icons.Outlined.Terminal) { selected = null; onOpenTerminal() }
+                }
             }
         }
 
