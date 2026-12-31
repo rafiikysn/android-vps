@@ -16,6 +16,9 @@ class NgrokManager(private val chroot: Chroot) {
         .readTimeout(2, TimeUnit.SECONDS)
         .build()
 
+    fun installed(): Boolean =
+        chroot.execCapture("[ -x /usr/local/bin/ngrok ] && echo yes", 4_000).second.trim() == "yes"
+
     fun configExists(): Boolean =
         chroot.execCapture("[ -f $CONFIG ] && echo yes").second.trim() == "yes"
 

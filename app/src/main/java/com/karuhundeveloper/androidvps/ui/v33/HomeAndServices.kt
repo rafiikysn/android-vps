@@ -32,9 +32,11 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -514,9 +516,12 @@ fun ServicesScreenV33(state: ServerState, controller: ServerController, onOpenTe
     var showProcess by remember { mutableStateOf<ProcessUi?>(null) }
     var showLogs by remember { mutableStateOf(false) }
     var logText by remember { mutableStateOf("") }
+    var publishBusy by remember { mutableStateOf<String?>(null) }
+    var publishResult by remember { mutableStateOf<PublishResult?>(null) }
     val current = selected?.let { sel -> state.services.firstOrNull { it.id == sel.id } }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val clipboardTop = LocalClipboardManager.current
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         Spacer(Modifier.height(8.dp))
@@ -722,47 +727,124 @@ fun ServicesScreenV33(state: ServerState, controller: ServerController, onOpenTe
         Spacer(Modifier.height(20.dp))
     }
 
-    V33Sheet(showPublish && current != null, { showPublish = false }) {
+    V33Sheet(showPublish && current != null, { if (publishBusy == null) showPublish = false }) {
         current?.let { s ->
             Text("Publish ${s.label}", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.text)
-            Text("Choose a provider. The mapping is saved and synced automatically.",
+            Text("Choose a provider. The result is verified and shown in a dialog.",
                 fontSize = 12.sp, color = c.muted)
             Spacer(Modifier.height(12.dp))
             val port = s.port ?: 8080
             val cfReady = controller.token().isNotBlank()
             val ngrokReady = controller.ngrokToken().isNotBlank()
-            V33Row("Cloudflare Tunnel", if (cfReady) "token saved" else "token not set", monoSubtitle = false,
-                trailing = { V33Pill(if (cfReady) "Ready" else "Setup", if (cfReady) "ok" else "idle") }) {
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        runCatching { controller.publishService(s.id, "cloudflare", port) }
+            val ngrokSvc = state.services.firstOrNull { it.id == "ngrok" }
+            val busy = publishBusy
+            val publish: (String, String) -> Unit = { provider, label ->
+                if (busy == null && publishBusy == null) {
+                    publishBusy = provider
+                    scope.launch {
+                        val res = withContext(Dispatchers.IO) {
+                            controller.publishService(s.id, provider, port)
+                        }
+                        publishBusy = null
+                        showPublish = false
+                        res.fold(
+                            { msg ->
+                                val url = Regex("https://\\S+").find(msg)?.value
+                                publishResult = PublishResult(true, "Published via $label", msg, url)
+                            },
+                            { err ->
+                                publishResult = PublishResult(
+                                    false,
+                                    "Could not publish via $label",
+                                    err.message ?: "Unknown error",
+                                )
+                            },
+                        )
+                        controller.syncNow()
                     }
-                    showPublish = false
                 }
             }
+            V33Row(
+                "Cloudflare Tunnel",
+                when {
+                    busy == "cloudflare" -> "Publishing…"
+                    cfReady -> "token saved"
+                    else -> "token not set"
+                },
+                monoSubtitle = false,
+                trailing = {
+                    if (busy == "cloudflare") V33Pill("Working", "warn")
+                    else V33Pill(if (cfReady) "Ready" else "Setup", if (cfReady) "ok" else "idle")
+                },
+                onClick = if (busy == null) ({ publish("cloudflare", "Cloudflare Tunnel") }) else null,
+            )
             V33Divider()
-            V33Row("Tailscale Funnel", "public HTTPS on :$port",
-                trailing = { V33Pill("Ready", "ok") }) {
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        runCatching { controller.publishService(s.id, "tailscale", port) }
-                    }
-                    showPublish = false
-                }
-            }
+            V33Row(
+                "Tailscale Funnel",
+                when {
+                    busy == "tailscale" -> "Publishing…"
+                    else -> "public HTTPS :443 → 127.0.0.1:$port"
+                },
+                trailing = {
+                    if (busy == "tailscale") V33Pill("Working", "warn")
+                    else V33Pill("Ready", "ok")
+                },
+                onClick = if (busy == null) ({ publish("tailscale", "Tailscale Funnel") }) else null,
+            )
             V33Divider()
-            V33Row("ngrok", if (ngrokReady) "ready" else "authtoken needed",
-                trailing = { V33Pill(if (ngrokReady) "Ready" else "Setup",
-                    if (ngrokReady) "ok" else "idle") }) {
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        runCatching { controller.publishService(s.id, "ngrok", port) }
+            V33Row(
+                "ngrok",
+                when {
+                    busy == "ngrok" -> "Publishing…"
+                    ngrokSvc == null -> "CLI not installed"
+                    !ngrokReady -> "authtoken needed"
+                    else -> "ready"
+                },
+                trailing = {
+                    when {
+                        busy == "ngrok" -> V33Pill("Working", "warn")
+                        ngrokSvc == null || !ngrokReady -> V33Pill("Setup", "idle")
+                        else -> V33Pill("Ready", "ok")
                     }
-                    showPublish = false
-                }
-            }
+                },
+                onClick = if (busy == null) ({ publish("ngrok", "ngrok") }) else null,
+            )
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    publishResult?.let { r ->
+        AlertDialog(
+            onDismissRequest = { publishResult = null },
+            title = {
+                Text(
+                    r.title,
+                    color = if (r.ok) c.text else c.bad,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Text(r.message, fontSize = 13.sp, lineHeight = 18.sp, color = c.muted)
+            },
+            confirmButton = {
+                if (r.url != null) {
+                    TextButton(onClick = {
+                        clipboardTop.setText(AnnotatedString(r.url))
+                        publishResult = null
+                    }) { Text("Copy URL", color = c.accent) }
+                } else {
+                    TextButton(onClick = { publishResult = null }) { Text("OK", color = c.accent) }
+                }
+            },
+            dismissButton = if (r.url != null) {
+                {
+                    TextButton(onClick = { publishResult = null }) { Text("Close", color = c.muted) }
+                }
+            } else null,
+            containerColor = c.surface,
+            titleContentColor = c.text,
+            textContentColor = c.muted,
+        )
     }
 
     V33Sheet(showInfo != null, { showInfo = null }) {
@@ -802,3 +884,10 @@ private fun mbytes(bytes: Long): String = when {
         String.format(java.util.Locale.US, "%.1f MB", bytes / 1_000_000.0)
     else -> String.format(java.util.Locale.US, "%.0f KB", bytes / 1_000.0)
 }
+
+private data class PublishResult(
+    val ok: Boolean,
+    val title: String,
+    val message: String,
+    val url: String? = null,
+)

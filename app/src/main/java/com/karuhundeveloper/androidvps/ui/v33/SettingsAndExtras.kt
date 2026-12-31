@@ -24,8 +24,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,6 +49,7 @@ import com.karuhundeveloper.androidvps.core.Updater
 import com.karuhundeveloper.androidvps.core.PaperManager
 import com.karuhundeveloper.androidvps.core.ServerController
 import com.karuhundeveloper.androidvps.core.ServerState
+import com.karuhundeveloper.androidvps.core.SvcStatus
 import com.karuhundeveloper.androidvps.ui.screens.TunnelScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.File
@@ -646,19 +649,31 @@ fun PaperScreenV33(controller: ServerController, state: ServerState, onBack: () 
 private fun FunnelSectionV33(controller: ServerController, rootGranted: Boolean) {
     val c = vpsColors()
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    var entries by remember { mutableStateOf<List<com.karuhundeveloper.androidvps.core.TailscaleManager.FunnelEntry>?>(null) }
+    val scope = rememberCoroutineScope()
+    val state by controller.state.collectAsStateWithLifecycle()
+    var funnel by remember { mutableStateOf<com.karuhundeveloper.androidvps.core.TailscaleManager.FunnelStatus?>(null) }
     var status by remember { mutableStateOf<com.karuhundeveloper.androidvps.core.TailscaleManager.Status?>(null) }
     var tick by remember { mutableStateOf(0) }
-    LaunchedEffect(tick, rootGranted) {
-        if (!rootGranted) { entries = emptyList(); return@LaunchedEffect }
+    var disabling by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<FunnelDialog?>(null) }
+    LaunchedEffect(tick, rootGranted, state.publishRev) {
+        if (!rootGranted) {
+            funnel = com.karuhundeveloper.androidvps.core.TailscaleManager.FunnelStatus()
+            return@LaunchedEffect
+        }
         while (true) {
             val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { controller.tailscale.status() to controller.tailscale.funnelStatus() }.getOrNull()
+                val st = runCatching { controller.tailscale.status() }.getOrNull()
+                val fs = runCatching { controller.tailscale.funnelStatusChecked() }
+                    .getOrElse {
+                        com.karuhundeveloper.androidvps.core.TailscaleManager.FunnelStatus(
+                            error = it.message ?: it.javaClass.simpleName,
+                        )
+                    }
+                st to fs
             }
-            if (res != null) {
-                status = res.first
-                entries = res.second
-            }
+            if (res.first != null) status = res.first
+            funnel = res.second
             kotlinx.coroutines.delay(5_000)
         }
     }
@@ -670,13 +685,23 @@ private fun FunnelSectionV33(controller: ServerController, rootGranted: Boolean)
     }
     Spacer(Modifier.height(8.dp))
     V33Card {
-        val list = entries
+        val fs = funnel
         when {
-            list == null -> V33Row("Funnel", "Checking…")
-            list.isEmpty() -> {
+            fs == null -> V33Row("Funnel", "Checking…")
+            fs.error != null -> {
                 V33Row(
                     "Funnel",
-                    if (status?.connected == true) "No public URL published" else "Tailscale is not connected",
+                    "Could not read Funnel status",
+                    trailing = { V33Pill("Error", "bad") },
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(fs.error, fontSize = 12.sp, lineHeight = 16.sp, color = c.bad)
+            }
+            fs.entries.isEmpty() -> {
+                V33Row(
+                    "Funnel",
+                    if (status?.connected == true) "No public URL published"
+                    else "Tailscale is not connected" + (status?.error?.let { ": $it" } ?: ""),
                     trailing = { V33Pill("Off", "idle") },
                 )
                 Spacer(Modifier.height(6.dp))
@@ -685,14 +710,23 @@ private fun FunnelSectionV33(controller: ServerController, rootGranted: Boolean)
                     fontSize = 11.5.sp, color = c.muted,
                 )
             }
-            else -> list.forEachIndexed { i, e ->
+            else -> fs.entries.forEachIndexed { i, e ->
+                val target = state.services.firstOrNull { it.port == e.targetPort }
+                val targetRunning = target == null || target.status == SvcStatus.RUNNING
                 V33Row(
                     title = e.url,
-                    subtitle = "public ${e.publicPort} → 127.0.0.1:${e.targetPort}",
+                    subtitle = "public ${e.publicPort} → 127.0.0.1:${e.targetPort}" +
+                        (target?.let { " · ${it.label}" } ?: " · unknown service"),
                     monoSubtitle = true,
                     trailing = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            V33Pill("On", "ok")
+                            V33Pill(
+                                when {
+                                    target != null && !targetRunning -> "Target stopped"
+                                    else -> "On"
+                                },
+                                if (targetRunning) "ok" else "bad",
+                            )
                             Spacer(Modifier.width(8.dp))
                             V33Chip("Copy", selected = true) {
                                 clipboard.setText(androidx.compose.ui.text.AnnotatedString(e.url))
@@ -700,11 +734,65 @@ private fun FunnelSectionV33(controller: ServerController, rootGranted: Boolean)
                         }
                     },
                 )
-                if (i != list.lastIndex) V33Divider()
+                if (target != null && !targetRunning) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "${target.label} is not running — the public URL will fail until you start it.",
+                        fontSize = 11.5.sp, lineHeight = 15.sp, color = c.bad,
+                    )
+                }
+                if (i == fs.entries.lastIndex) {
+                    Spacer(Modifier.height(10.dp))
+                    V33Button(
+                        if (disabling) "Turning off…" else "Turn off Funnel",
+                        primary = false,
+                        danger = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (!disabling) {
+                            disabling = true
+                            scope.launch {
+                                val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    controller.disableTailscaleFunnel()
+                                }
+                                disabling = false
+                                result = res.fold(
+                                    { FunnelDialog(true, "Tailscale Funnel turned off. This node no longer serves public HTTPS.") },
+                                    { FunnelDialog(false, it.message ?: "Unknown error") },
+                                )
+                                tick++
+                            }
+                        }
+                    }
+                } else {
+                    V33Divider()
+                }
             }
         }
     }
+
+    result?.let { r ->
+        AlertDialog(
+            onDismissRequest = { result = null },
+            title = {
+                Text(
+                    if (r.ok) "Funnel off" else "Could not turn off Funnel",
+                    color = if (r.ok) c.text else c.bad,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = { Text(r.message, fontSize = 13.sp, lineHeight = 18.sp, color = c.muted) },
+            confirmButton = {
+                TextButton(onClick = { result = null }) { Text("OK", color = c.accent) }
+            },
+            containerColor = c.surface,
+            titleContentColor = c.text,
+            textContentColor = c.muted,
+        )
+    }
 }
+
+private data class FunnelDialog(val ok: Boolean, val message: String)
 
 @Composable
 fun TailscaleScreenV33(controller: ServerController, onBack: () -> Unit) {

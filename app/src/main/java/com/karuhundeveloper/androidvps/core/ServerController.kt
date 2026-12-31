@@ -72,6 +72,8 @@ data class ServerState(
     val phase: Rootfs.Phase = Rootfs.Phase.Absent,
     val stackInstalled: Boolean = false,
     val installing: Boolean = false,
+    /** Bumped whenever a publish/unpublish succeeds so Tunnel/Service screens refetch immediately. */
+    val publishRev: Int = 0,
     /** Live/Last install jobs keyed by tag: stack, tailscale, ngrok, paper, filehome, samba. */
     val installs: Map<String, InstallJob> = emptyMap(),
     val running: Boolean = false,
@@ -727,36 +729,131 @@ class ServerController(private val ctx: Context) {
         logActivity("${if (on) "Health check on" else "Health check off"} for $id")
     }
 
-    /** Writes the mapping into the chosen provider and syncs it back to the Tunnel screens. */
-    fun publishService(id: String, provider: String, port: Int, hostname: String? = null): Result<String> =
+    /**
+     * Publishes a running service through the chosen provider and verifies the result.
+     * Returns a human-readable summary with the public URL, or a failure whose message is
+     * the exact reason (CLI output, missing token, service stopped, ...).
+     */
+    suspend fun publishService(id: String, provider: String, port: Int, hostname: String? = null): Result<String> =
         runCatching {
+            val svc = _state.value.services.firstOrNull { it.id == id }
+                ?: error("Service $id was not found")
+            check(svc.status == SvcStatus.RUNNING) {
+                "${svc.label} is not running. Start it, then publish again."
+            }
             val tag = when (provider) {
                 "tailscale" -> {
-                    check(tailscale.funnelOn(port)) { "Could not start Tailscale Funnel for :$port" }
-                    "Tailscale Funnel :$port"
+                    val ts = tailscale.status()
+                    check(ts.connected) {
+                        "Tailscale is not connected" +
+                            (ts.error?.let { ": $it" } ?: " — open Tailscale and connect this device first.")
+                    }
+                    val res = tailscale.funnelOnResult(port)
+                    if (res.isFailure) {
+                        error("Tailscale Funnel failed: ${res.exceptionOrNull()?.message ?: "unknown error"}")
+                    }
+                    val fs = tailscale.funnelStatusChecked()
+                    fs.error?.let { error("Could not verify Funnel: $it") }
+                    val match = fs.entries.firstOrNull { it.targetPort == port }
+                        ?: error(
+                            "Tailscale accepted the command but funnel status has no route to :$port. " +
+                                "Run `tailscale funnel status` in Terminal to check.",
+                        )
+                    "Tailscale Funnel ${match.url} → 127.0.0.1:$port"
                 }
                 "ngrok" -> {
                     val token = secrets.getString("ngrok_token", "").orEmpty()
-                    check(token.isNotBlank()) { "ngrok authtoken is not set" }
-                    check(ngrok.addTunnel(id, port, token)) { "Could not write ngrok.yml" }
-                    if (_state.value.running) startService("ngrok")
-                    "ngrok :$port"
+                    check(token.isNotBlank()) {
+                        "ngrok authtoken is not set. Save it in Tunnel → ngrok, then publish again."
+                    }
+                    check(ngrok.installed()) {
+                        "ngrok CLI is not installed. Open Tunnel → ngrok → Install CLI first."
+                    }
+                    check(ngrok.addTunnel(id, port, token)) { "Could not write ngrok.yml inside the chroot." }
+                    ensureServiceDefs()
+                    reconcile()
+                    if (_state.value.running) {
+                        stopServiceNow("ngrok")
+                        delay(500)
+                        val started = startServiceNow("ngrok")
+                        if (!started) {
+                            val last = readLog("ngrok", 3).lines().lastOrNull { it.isNotBlank() }
+                            error(
+                                "ngrok did not start" +
+                                    (last?.let { ": ${it.take(220)}" } ?: ". Check its log in Services → ngrok."),
+                            )
+                        }
+                        "ngrok tunnel for 127.0.0.1:$port started — the public URL is in Services → ngrok log"
+                    } else {
+                        "ngrok config saved for 127.0.0.1:$port — start the server to bring the tunnel up"
+                    }
                 }
                 else -> {
-                    val host = hostname ?: "$id.${tunnels.state.value.zones.firstOrNull()?.name}"
-                    check(!host.endsWith(".null")) { "Cloudflare zone is not configured" }
+                    check(token().isNotBlank()) {
+                        "Cloudflare connector token is not set. Save it in Tunnel → Cloudflare first."
+                    }
+                    check(_state.value.running) {
+                        "Start the server first so the Cloudflare Tunnel connector (cloudflared) is running."
+                    }
+                    check(tunnels.state.value.busy == null) {
+                        "Cloudflare is still applying the previous change — wait a moment and retry."
+                    }
+                    val zones = tunnels.state.value.zones
+                    check(zones.isNotEmpty()) {
+                        "No Cloudflare zone is loaded. Open Tunnel → Cloudflare and refresh zones first."
+                    }
+                    val host = hostname ?: "$id.${zones.first().name}"
                     val err = tunnels.addRoute(host, port)
-                    err?.let { throw IllegalStateException(it) }
+                    err?.let { error(it) }
                     tunnels.applyRoutes()
-                    host
+                    var waited = 0
+                    while (tunnels.state.value.busy != null && waited < 30_000) {
+                        delay(400)
+                        waited += 400
+                    }
+                    check(tunnels.state.value.busy == null) {
+                        "Cloudflare is still applying the route — check Tunnel → Cloudflare for the result."
+                    }
+                    tunnels.state.value.error?.let { error("Cloudflare failed: $it") }
+                    "Cloudflare route https://$host → 127.0.0.1:$port applied"
                 }
             }
-            _state.update { st -> st.copy(services = st.services.map {
-                if (it.id == id) it.copy(published = (it.published + tag).distinct()) else it
-            }) }
+            _state.update { st ->
+                st.copy(
+                    services = st.services.map {
+                        if (it.id == id) it.copy(published = (it.published + tag).distinct()) else it
+                    },
+                    publishRev = st.publishRev + 1,
+                )
+            }
             logActivity("Published $id via $provider ($tag)")
+            refreshState()
             tag
         }
+
+    /** Turns off Tailscale Funnel on this node and verifies no public route remains. */
+    suspend fun disableTailscaleFunnel(): Result<Unit> = runCatching {
+        val res = tailscale.funnelResetResult()
+        if (res.isFailure) {
+            error("Tailscale Funnel reset failed: ${res.exceptionOrNull()?.message ?: "unknown error"}")
+        }
+        val fs = tailscale.funnelStatusChecked()
+        fs.error?.let { error("Could not verify Funnel after reset: $it") }
+        if (fs.entries.isNotEmpty()) {
+            error("Funnel reset reported success but these routes are still public: " +
+                fs.entries.joinToString { it.url })
+        }
+        _state.update { st ->
+            st.copy(
+                services = st.services.map {
+                    it.copy(published = it.published.filterNot { tag -> tag.startsWith("Tailscale Funnel") })
+                },
+                publishRev = st.publishRev + 1,
+            )
+        }
+        logActivity("Tailscale Funnel turned off")
+        refreshState()
+    }
 
     fun setChargeLimit(enabled: Boolean, stopAt: Int? = null, resumeAt: Int? = null, bypass: Boolean? = null) {
         val previous = settings.chargeLimitEnabled

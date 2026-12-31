@@ -26,6 +26,11 @@ class TailscaleManager(private val chroot: Chroot) {
             get() = if (publicPort == 443) "https://$host/" else "https://$host:$publicPort/"
     }
 
+    data class FunnelStatus(
+        val entries: List<FunnelEntry> = emptyList(),
+        val error: String? = null,
+    )
+
     /** Resolve whichever tailscaled socket is alive inside the chroot (own daemon or an adopted node). */
     private fun socket(): String {
         val (_, out) = chroot.execCapture(
@@ -61,12 +66,25 @@ class TailscaleManager(private val chroot: Chroot) {
     fun down(): Boolean = chroot.execCapture(ts("down 2>&1")).first == 0
 
     /** Parse `tailscale funnel status --json` into public URLs and their proxy targets. */
-    fun funnelStatus(): List<FunnelEntry> {
-        val (fcode, text) = chroot.execCapture(ts("funnel status --json 2>/dev/null"), 8_000)
-        android.util.Log.i("AndroidVPS", "ts funnel code=$fcode len=${text.length} head=${text.take(70).replace('\n', ' ')}")
+    fun funnelStatus(): List<FunnelEntry> = funnelStatusChecked().entries
+
+    /**
+     * Same as [funnelStatus] but keeps the CLI error text so the UI can show why the
+     * status could not be read instead of pretending nothing is published.
+     */
+    fun funnelStatusChecked(): FunnelStatus {
+        val (code, text) = chroot.execCapture(ts("funnel status --json 2>&1"), 8_000)
+        android.util.Log.i("AndroidVPS", "ts funnel code=$code len=${text.length} head=${text.take(70).replace('\n', ' ')}")
+        val trimmed = text.trim()
+        if (code != 0) {
+            return FunnelStatus(error = "tailscale funnel status exited $code" + tailscaleTail(trimmed))
+        }
+        if (trimmed.isEmpty()) return FunnelStatus()
+        if (!trimmed.contains("{")) return FunnelStatus(error = "Unexpected funnel status output" + tailscaleTail(trimmed))
         val out = mutableListOf<FunnelEntry>()
+        var parseError: String? = null
         runCatching {
-            val json = JSONObject(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1))
+            val json = JSONObject(trimmed.substring(trimmed.indexOf('{'), trimmed.lastIndexOf('}') + 1))
             val allow = json.optJSONObject("AllowFunnel") ?: JSONObject()
             val web = json.optJSONObject("Web") ?: JSONObject()
             for (key in allow.keys()) {
@@ -86,17 +104,47 @@ class TailscaleManager(private val chroot: Chroot) {
                 val target = Regex(":(\\d+)").find(proxy)?.groupValues?.get(1)?.toIntOrNull() ?: 0
                 out += FunnelEntry(host, publicPort, target, proxy)
             }
-        }
-        return out
+        }.onFailure { parseError = "Could not parse funnel status: ${it.message ?: "invalid JSON"}" }
+        return FunnelStatus(out, parseError)
     }
 
-    fun funnelOn(targetPort: Int, publicPort: Int = 443): Boolean {
+    private fun tailscaleTail(text: String): String {
+        val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val tail = lines.takeLast(4).joinToString(" · ")
+        return if (tail.isBlank()) "" else ": ${tail.take(400)}"
+    }
+
+    /** Starts Funnel for [targetPort]; failures carry the exact CLI output. */
+    fun funnelOnResult(targetPort: Int, publicPort: Int = 443): Result<Unit> {
         val args = if (publicPort == 443) ts("funnel --bg $targetPort")
         else ts("funnel --bg --https=$publicPort $targetPort")
-        return chroot.execCapture("timeout 30 $args 2>&1").first == 0
+        val (code, out) = chroot.execCapture("timeout 30 $args 2>&1", 35_000)
+        if (code == 0) return Result.success(Unit)
+        val msg = out.lines().map { it.trim() }.filter { it.isNotEmpty() }.takeLast(6).joinToString(" · ")
+        return Result.failure(
+            IllegalStateException(
+                when {
+                    code == 124 -> "tailscale funnel timed out after 30s"
+                    msg.isNotBlank() -> msg.take(500)
+                    else -> "tailscale funnel exited with code $code"
+                },
+            ),
+        )
     }
 
-    fun funnelOff(): Boolean = chroot.execCapture(ts("funnel reset 2>&1")).first == 0
+    fun funnelResetResult(): Result<Unit> {
+        val (code, out) = chroot.execCapture("timeout 30 ${ts("funnel reset 2>&1")}", 35_000)
+        if (code == 0) return Result.success(Unit)
+        val msg = out.lines().map { it.trim() }.filter { it.isNotEmpty() }.takeLast(6).joinToString(" · ")
+        return Result.failure(
+            IllegalStateException(if (msg.isNotBlank()) msg.take(500) else "tailscale funnel reset exited $code"),
+        )
+    }
+
+    fun funnelOn(targetPort: Int, publicPort: Int = 443): Boolean =
+        funnelOnResult(targetPort, publicPort).isSuccess
+
+    fun funnelOff(): Boolean = funnelResetResult().isSuccess
 
     /** Command line for the supervised `tailscaled` service. Keeps an adopted node's socket/state. */
     fun daemonCommand(): String {
