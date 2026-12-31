@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
@@ -44,7 +46,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.karuhundeveloper.androidvps.core.PhantomKiller
+import com.karuhundeveloper.androidvps.core.DetectedPort
+import com.karuhundeveloper.androidvps.core.FunnelRoute
 import com.karuhundeveloper.androidvps.core.Updater
 import com.karuhundeveloper.androidvps.core.PaperManager
 import com.karuhundeveloper.androidvps.core.ServerController
@@ -654,11 +660,20 @@ private fun FunnelSectionV33(controller: ServerController, rootGranted: Boolean)
     var funnel by remember { mutableStateOf<com.karuhundeveloper.androidvps.core.TailscaleManager.FunnelStatus?>(null) }
     var status by remember { mutableStateOf<com.karuhundeveloper.androidvps.core.TailscaleManager.Status?>(null) }
     var tick by remember { mutableStateOf(0) }
-    var disabling by remember { mutableStateOf(false) }
+    var busyAction by remember { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<FunnelDialog?>(null) }
+    var routes by remember { mutableStateOf(controller.funnelProxy.routes()) }
+    var mainPort by remember { mutableStateOf(controller.funnelProxy.mainPort()) }
+    var showAdd by remember { mutableStateOf(false) }
+    var editingRoute by remember { mutableStateOf<FunnelRoute?>(null) }
+    var showEditPort by remember { mutableStateOf(false) }
+    var portDraft by remember { mutableStateOf("") }
+
     LaunchedEffect(tick, rootGranted, state.publishRev) {
         if (!rootGranted) {
             funnel = com.karuhundeveloper.androidvps.core.TailscaleManager.FunnelStatus()
+            routes = controller.funnelProxy.routes()
+            mainPort = controller.funnelProxy.mainPort()
             return@LaunchedEffect
         }
         while (true) {
@@ -670,13 +685,25 @@ private fun FunnelSectionV33(controller: ServerController, rootGranted: Boolean)
                             error = it.message ?: it.javaClass.simpleName,
                         )
                     }
-                st to fs
+                Triple(st, fs, controller.funnelProxy.routes() to controller.funnelProxy.mainPort())
             }
             if (res.first != null) status = res.first
             funnel = res.second
+            routes = res.third.first
+            mainPort = res.third.second
             kotlinx.coroutines.delay(5_000)
         }
     }
+
+    val fs = funnel
+    val mainEntry = fs?.entries?.firstOrNull { it.publicPort == 443 }
+    val privateEntry = fs?.entries?.firstOrNull { it.publicPort == 8443 }
+    val host = mainEntry?.host ?: privateEntry?.host ?: status?.host
+    val mainOn = mainEntry != null
+    val privateOn = privateEntry != null
+    val mainUrl = if (host != null) "https://$host/" else "https://<domain-tailscale>/"
+    val privateBase = if (host != null) "https://$host:8443" else "https://<domain-tailscale>:8443"
+    val mainTarget = mainEntry?.targetPort ?: mainPort
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         V33SectionTitle("Tailscale Funnel")
@@ -684,91 +711,265 @@ private fun FunnelSectionV33(controller: ServerController, rootGranted: Boolean)
         V33Chip("Refresh", selected = true) { tick++ }
     }
     Spacer(Modifier.height(8.dp))
+    if (!rootGranted) {
+        Text("Root access is needed to read Funnel status.", fontSize = 11.5.sp, color = c.bad)
+        Spacer(Modifier.height(6.dp))
+    }
+    if (fs?.error != null) {
+        Text(
+            "Funnel status error: ${fs.error}",
+            fontSize = 11.5.sp, lineHeight = 15.sp, color = c.bad,
+        )
+        Spacer(Modifier.height(6.dp))
+    }
+
+    // ---------- Card 1: Public Main (443) ----------
     V33Card {
-        val fs = funnel
-        when {
-            fs == null -> V33Row("Funnel", "Checking…")
-            fs.error != null -> {
-                V33Row(
-                    "Funnel",
-                    "Could not read Funnel status",
-                    trailing = { V33Pill("Error", "bad") },
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(fs.error, fontSize = 12.sp, lineHeight = 16.sp, color = c.bad)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Public Main · Port 443", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.text)
+                Spacer(Modifier.height(4.dp))
+                Text(mainUrl, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.accent2, maxLines = 1)
             }
-            fs.entries.isEmpty() -> {
-                V33Row(
-                    "Funnel",
-                    if (status?.connected == true) "No public URL published"
-                    else "Tailscale is not connected" + (status?.error?.let { ": $it" } ?: ""),
-                    trailing = { V33Pill("Off", "idle") },
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Open a service → Publish → Tailscale Funnel to get a public HTTPS URL.",
-                    fontSize = 11.5.sp, color = c.muted,
-                )
+            V33Pill(if (mainOn) "On" else "Off", if (mainOn) "ok" else "idle")
+            Spacer(Modifier.width(6.dp))
+            V33Chip("Copy", selected = true) {
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(mainUrl))
             }
-            else -> fs.entries.forEachIndexed { i, e ->
-                val target = state.services.firstOrNull { it.port == e.targetPort }
-                val targetRunning = target == null || target.status == SvcStatus.RUNNING
-                V33Row(
-                    title = e.url,
-                    subtitle = "public ${e.publicPort} → 127.0.0.1:${e.targetPort}" +
-                        (target?.let { " · ${it.label}" } ?: " · unknown service"),
-                    monoSubtitle = true,
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            V33Pill(
-                                when {
-                                    target != null && !targetRunning -> "Target stopped"
-                                    else -> "On"
-                                },
-                                if (targetRunning) "ok" else "bad",
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            V33Chip("Copy", selected = true) {
-                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(e.url))
-                            }
-                        }
-                    },
-                )
-                if (target != null && !targetRunning) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "${target.label} is not running — the public URL will fail until you start it.",
-                        fontSize = 11.5.sp, lineHeight = 15.sp, color = c.bad,
-                    )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "public 443 -> 127.0.0.1:$mainTarget · Main App",
+            fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = c.muted,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            V33Chip("Edit port", selected = true) {
+                if (busyAction == null) {
+                    portDraft = mainTarget.toString()
+                    showEditPort = true
                 }
-                if (i == fs.entries.lastIndex) {
-                    Spacer(Modifier.height(10.dp))
-                    V33Button(
-                        if (disabling) "Turning off…" else "Turn off Funnel",
-                        primary = false,
-                        danger = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        if (!disabling) {
-                            disabling = true
-                            scope.launch {
-                                val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    controller.disableTailscaleFunnel()
-                                }
-                                disabling = false
-                                result = res.fold(
-                                    { FunnelDialog(true, "Tailscale Funnel turned off. This node no longer serves public HTTPS.") },
-                                    { FunnelDialog(false, it.message ?: "Unknown error") },
-                                )
-                                tick++
-                            }
-                        }
-                    }
-                } else {
-                    V33Divider()
+            }
+            Spacer(Modifier.width(8.dp))
+            if (mainOn && mainEntry != null) {
+                val targetSvc = state.services.firstOrNull { it.port == mainEntry.targetPort }
+                if (targetSvc != null && targetSvc.status != SvcStatus.RUNNING) {
+                    Text(
+                        "${targetSvc.label} is not running",
+                        fontSize = 11.5.sp, color = c.bad,
+                    )
                 }
             }
         }
+        Spacer(Modifier.height(12.dp))
+        V33Button(
+            text = when {
+                busyAction == "main" -> if (mainOn) "Turning off…" else "Turning on…"
+                mainOn -> "Turn off Funnel"
+                else -> "Turn on Funnel"
+            },
+            primary = !mainOn,
+            danger = mainOn,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (busyAction == null) {
+                val turnOn = !mainOn
+                busyAction = "main"
+                scope.launch {
+                    val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        controller.setFunnelMain(turnOn)
+                    }
+                    busyAction = null
+                    result = res.fold(
+                        { FunnelDialog(true, if (turnOn) "Public Main is on" else "Public Main is off", it) },
+                        { FunnelDialog(false, "Public Main failed", it.message ?: "Unknown error") },
+                    )
+                    tick++
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(14.dp))
+
+    // ---------- Card 2: Private Multi-App (8443) ----------
+    V33Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Private Multi-App · Port 8443", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.text)
+                Spacer(Modifier.height(4.dp))
+                Text(privateBase, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.accent2, maxLines = 1)
+            }
+            V33Pill(if (privateOn) "On" else "Off", if (privateOn) "ok" else "idle")
+            Spacer(Modifier.width(6.dp))
+            V33Chip("+ Add", selected = true) {
+                if (busyAction == null) {
+                    editingRoute = null
+                    showAdd = true
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "public 8443 -> Proxy (127.0.0.1:8888)",
+            fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = c.muted,
+        )
+        Spacer(Modifier.height(10.dp))
+        if (routes.isEmpty()) {
+            Text(
+                "No sub-routes yet. Tap + Add to expose a local service under this door.",
+                fontSize = 11.5.sp, lineHeight = 15.sp, color = c.muted,
+            )
+        } else {
+            routes.forEachIndexed { index, route ->
+                if (index > 0) V33Divider()
+                val routeUrl = privateBase.trimEnd('/') + route.path
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clickable(enabled = busyAction == null) {
+                            editingRoute = route
+                            showAdd = true
+                        }
+                        .padding(vertical = 8.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "↳ ${route.path}",
+                            fontSize = 13.sp, fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (route.enabled) c.text else c.muted,
+                            maxLines = 1, modifier = Modifier.weight(1f),
+                        )
+                        V33Switch(route.enabled) {
+                            if (busyAction == null) {
+                                val next = !route.enabled
+                                busyAction = "route:${route.id}"
+                                scope.launch {
+                                    val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        controller.setFunnelRouteEnabled(route.id, next)
+                                    }
+                                    busyAction = null
+                                    if (res.isFailure) {
+                                        result = FunnelDialog(
+                                            false, "Could not update route",
+                                            res.exceptionOrNull()?.message ?: "Unknown error",
+                                        )
+                                    }
+                                    tick++
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${route.label.ifBlank { "Service" }} -> :${route.port}",
+                            fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = c.muted,
+                            maxLines = 1, modifier = Modifier.weight(1f),
+                        )
+                        V33Chip("Copy", selected = true) {
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(routeUrl))
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        V33Button(
+            text = when {
+                busyAction == "private" -> if (privateOn) "Turning off…" else "Turning on…"
+                privateOn -> "Turn off Funnel"
+                else -> "Turn on Funnel"
+            },
+            primary = !privateOn,
+            danger = privateOn,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (busyAction == null) {
+                val turnOn = !privateOn
+                busyAction = "private"
+                scope.launch {
+                    val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        controller.setFunnelPrivate(turnOn)
+                    }
+                    busyAction = null
+                    result = res.fold(
+                        { FunnelDialog(true, if (turnOn) "Private Multi-App is on" else "Private Multi-App is off", it) },
+                        { FunnelDialog(false, "Private Multi-App failed", it.message ?: "Unknown error") },
+                    )
+                    tick++
+                }
+            }
+        }
+    }
+
+    // Edit main target port sheet
+    if (showEditPort) {
+        FunnelModal(showEditPort, { if (busyAction == null) showEditPort = false }) {
+            Text("Public Main target", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.text)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Local port on 127.0.0.1 behind port 443. If the 443 Funnel is on, it is re-pointed and verified.",
+                fontSize = 12.sp, lineHeight = 16.sp, color = c.muted,
+            )
+            Spacer(Modifier.height(12.dp))
+            V33Field(
+                portDraft,
+                { v -> if (busyAction == null) portDraft = v.filter { it.isDigit() }.take(5) },
+                "8080",
+                mono = true,
+                numeric = true,
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) {
+                    V33Button("Cancel", primary = false) {
+                        if (busyAction == null) showEditPort = false
+                    }
+                }
+                Box(Modifier.weight(1f)) {
+                    V33Button(if (busyAction == "port") "Saving…" else "Save port", primary = true) {
+                        if (busyAction == null) {
+                            val p = portDraft.toIntOrNull()
+                            if (p == null) {
+                                result = FunnelDialog(false, "Invalid port", "Enter a port number between 1 and 65535.")
+                            } else {
+                                busyAction = "port"
+                                scope.launch {
+                                    val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        controller.setFunnelMainPort(p)
+                                    }
+                                    busyAction = null
+                                    res.fold(
+                                        {
+                                            showEditPort = false
+                                            result = FunnelDialog(true, "Main port saved", "Public 443 target is now 127.0.0.1:$p.")
+                                        },
+                                        {
+                                            result = FunnelDialog(false, "Could not change main port", it.message ?: "Unknown error")
+                                        },
+                                    )
+                                    tick++
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+
+    if (showAdd) {
+        AddSubRouteSheet(
+            visible = showAdd,
+            initial = editingRoute,
+            host = host,
+            controller = controller,
+            onDismiss = { if (busyAction == null) showAdd = false },
+            onResult = { d -> result = d },
+            onChanged = { tick++ },
+        )
     }
 
     result?.let { r ->
@@ -776,7 +977,7 @@ private fun FunnelSectionV33(controller: ServerController, rootGranted: Boolean)
             onDismissRequest = { result = null },
             title = {
                 Text(
-                    if (r.ok) "Funnel off" else "Could not turn off Funnel",
+                    r.title,
                     color = if (r.ok) c.text else c.bad,
                     fontWeight = FontWeight.Bold,
                 )
@@ -792,7 +993,276 @@ private fun FunnelSectionV33(controller: ServerController, rootGranted: Boolean)
     }
 }
 
-private data class FunnelDialog(val ok: Boolean, val message: String)
+@Composable
+private fun AddSubRouteSheet(
+    visible: Boolean,
+    initial: FunnelRoute?,
+    host: String?,
+    controller: ServerController,
+    onDismiss: () -> Unit,
+    onResult: (FunnelDialog) -> Unit,
+    onChanged: () -> Unit,
+) {
+    val c = vpsColors()
+    val scope = rememberCoroutineScope()
+    var subPath by remember(visible, initial?.id) { mutableStateOf(initial?.path ?: "") }
+    var label by remember(visible, initial?.id) { mutableStateOf(initial?.label ?: "") }
+    var manualPort by remember(visible, initial?.id) { mutableStateOf(initial?.port?.toString() ?: "") }
+    var selected by remember(visible, initial?.id) { mutableStateOf<DetectedPort?>(null) }
+    var detected by remember(visible) { mutableStateOf<List<DetectedPort>>(emptyList()) }
+    var scanning by remember(visible) { mutableStateOf(false) }
+    var busy by remember(visible, initial?.id) { mutableStateOf(false) }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            scanning = true
+            detected = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { controller.detectListeningPorts() }.getOrDefault(emptyList())
+            }
+            scanning = false
+        }
+    }
+
+    if (!visible) return
+    val domain = host ?: "<domain-tailscale>"
+    val pathPreview = subPath.trim().let {
+        when {
+            it.isEmpty() -> "/<sub_path>"
+            it.startsWith("/") -> it
+            else -> "/$it"
+        }
+    }
+    val previewUrl = "https://$domain:8443$pathPreview"
+
+    FunnelModal(visible, { if (!busy) onDismiss() }) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 470.dp).verticalScroll(rememberScrollState()),
+        ) {
+            Text(
+                if (initial == null) "Add Sub-Route" else "Edit Sub-Route",
+                fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.text,
+            )
+            Text("Port 8443 · Reverse Proxy", fontSize = 12.sp, color = c.muted)
+            Spacer(Modifier.height(14.dp))
+
+            Text(
+                "DETECTED RUNNING SERVICES",
+                fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = c.muted,
+            )
+            Spacer(Modifier.height(6.dp))
+            if (scanning) {
+                Text("Scanning localhost ports…", fontSize = 12.sp, color = c.muted)
+            } else if (detected.isEmpty()) {
+                Text("No listening services found — enter a port manually below.", fontSize = 12.sp, color = c.muted)
+            } else {
+                for (item in detected) {
+                    val isSelected = selected?.port == item.port
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isSelected) c.accentSoft else c.surface2)
+                            .border(1.dp, if (isSelected) c.accentLine else c.line, RoundedCornerShape(14.dp))
+                            .clickable(enabled = !busy) {
+                                selected = item
+                                label = item.name
+                                manualPort = ""
+                                if (subPath.isBlank()) {
+                                    subPath = "/" + item.name.lowercase()
+                                        .replace(Regex("[^a-z0-9]+"), "-")
+                                        .trim('-')
+                                        .ifBlank { "app" }
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.size(18.dp).clip(CircleShape)
+                                .border(1.5.dp, if (isSelected) c.accent else c.muted, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isSelected) {
+                                Box(Modifier.size(10.dp).clip(CircleShape).background(c.accent))
+                            }
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(item.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1)
+                            Text(
+                                "127.0.0.1:${item.port}",
+                                fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.muted,
+                            )
+                        }
+                        V33Pill("Active", "ok")
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+
+            Text(
+                "ROUTE CONFIGURATION",
+                fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = c.muted,
+            )
+            Spacer(Modifier.height(6.dp))
+            V33Field(
+                subPath,
+                { v -> if (!busy) subPath = v },
+                "/workspace",
+                mono = true,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Preview: $previewUrl",
+                fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.muted,
+                maxLines = 2,
+            )
+            Spacer(Modifier.height(8.dp))
+            V33Field(
+                label,
+                { v -> if (!busy) label = v.take(60) },
+                "Display Label (Optional)",
+            )
+            Spacer(Modifier.height(14.dp))
+            V33Divider()
+            Spacer(Modifier.height(12.dp))
+
+            Text(
+                "OR ENTER PORT MANUALLY",
+                fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = c.muted,
+            )
+            Spacer(Modifier.height(6.dp))
+            V33Field(
+                manualPort,
+                { v ->
+                    if (!busy) {
+                        val digits = v.filter { it.isDigit() }.take(5)
+                        manualPort = digits
+                        if (digits.isNotBlank()) selected = null
+                    }
+                },
+                "Local Port (e.g. 8085)",
+                mono = true,
+                numeric = true,
+            )
+
+            if (initial != null) {
+                Spacer(Modifier.height(12.dp))
+                V33Button(
+                    if (busy) "Working…" else "Delete route",
+                    primary = false,
+                    danger = true,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (!busy) {
+                        busy = true
+                        scope.launch {
+                            val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                controller.deleteFunnelRoute(initial.id)
+                            }
+                            busy = false
+                            res.fold(
+                                {
+                                    onChanged()
+                                    onDismiss()
+                                    onResult(FunnelDialog(true, "Route deleted", "${initial.path} was removed from the proxy."))
+                                },
+                                { onResult(FunnelDialog(false, "Could not delete route", it.message ?: "Unknown error")) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) {
+                    V33Button("Cancel", primary = false) {
+                        if (!busy) onDismiss()
+                    }
+                }
+                Box(Modifier.weight(1f)) {
+                    V33Button(if (busy) "Saving…" else "Save Route", primary = true) {
+                        if (!busy) {
+                            val port = selected?.port ?: manualPort.toIntOrNull()
+                            if (port == null) {
+                                onResult(
+                                    FunnelDialog(
+                                        false, "Missing local port",
+                                        "Pick a detected running service or enter a local port manually.",
+                                    ),
+                                )
+                            } else {
+                                busy = true
+                                scope.launch {
+                                    val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        controller.saveFunnelRoute(initial?.id, subPath, label, port)
+                                    }
+                                    busy = false
+                                    res.fold(
+                                        { route ->
+                                            onChanged()
+                                            onDismiss()
+                                            onResult(
+                                                FunnelDialog(
+                                                    true,
+                                                    if (initial == null) "Route added" else "Route updated",
+                                                    "${route.path} -> 127.0.0.1:${route.port} · proxy on 127.0.0.1:8888 reloaded",
+                                                ),
+                                            )
+                                        },
+                                        { onResult(FunnelDialog(false, "Could not save route", it.message ?: "Unknown error")) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+private data class FunnelDialog(val ok: Boolean, val title: String, val message: String)
+
+/** Bottom-sheet modal rendered in its own viewport window (not inside a scrolling page). */
+@Composable
+private fun FunnelModal(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    if (!visible) return
+    val c = vpsColors()
+    val scrimInteraction = remember { MutableInteractionSource() }
+    val panelInteraction = remember { MutableInteractionSource() }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Box(
+            Modifier.fillMaxSize().background(c.scrim)
+                .clickable(interactionSource = scrimInteraction, indication = null) { onDismiss() },
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .background(c.surface)
+                    .border(1.dp, c.line, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .clickable(interactionSource = panelInteraction, indication = null) {}
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            ) {
+                Box(
+                    Modifier.size(38.dp, 4.dp).clip(CircleShape).background(c.surface3)
+                        .align(Alignment.CenterHorizontally),
+                )
+                Spacer(Modifier.height(14.dp))
+                content()
+            }
+        }
+    }
+}
 
 @Composable
 fun TailscaleScreenV33(controller: ServerController, onBack: () -> Unit) {

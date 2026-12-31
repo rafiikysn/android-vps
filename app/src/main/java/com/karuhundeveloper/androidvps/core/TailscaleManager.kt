@@ -93,7 +93,9 @@ class TailscaleManager(private val chroot: Chroot) {
                 val publicPort = key.substringAfterLast(':', "443").toIntOrNull() ?: 443
                 var proxy = ""
                 for (hostKey in web.keys()) {
-                    if (hostKey != key && hostKey.substringBeforeLast(':') != host) continue
+                    // Web maps keys by host:port. Match the exact public port so 443's proxy
+                    // is never reused for 8443 (or vice versa).
+                    if (hostKey != key && hostKey != host) continue
                     val handlers = web.optJSONObject(hostKey)?.optJSONObject("Handlers") ?: continue
                     for (pathKey in handlers.keys()) {
                         val p = handlers.optJSONObject(pathKey)?.optString("Proxy").orEmpty()
@@ -114,10 +116,9 @@ class TailscaleManager(private val chroot: Chroot) {
         return if (tail.isBlank()) "" else ": ${tail.take(400)}"
     }
 
-    /** Starts Funnel for [targetPort]; failures carry the exact CLI output. */
+    /** Starts Funnel for [targetPort] on [publicPort]; failures carry the exact CLI output. */
     fun funnelOnResult(targetPort: Int, publicPort: Int = 443): Result<Unit> {
-        val args = if (publicPort == 443) ts("funnel --bg $targetPort")
-        else ts("funnel --bg --https=$publicPort $targetPort")
+        val args = ts("funnel --bg --https=$publicPort $targetPort")
         val (code, out) = chroot.execCapture("timeout 30 $args 2>&1", 35_000)
         if (code == 0) return Result.success(Unit)
         val msg = out.lines().map { it.trim() }.filter { it.isNotEmpty() }.takeLast(6).joinToString(" · ")
@@ -132,6 +133,9 @@ class TailscaleManager(private val chroot: Chroot) {
         )
     }
 
+    fun funnelOn(targetPort: Int, publicPort: Int = 443): Boolean =
+        funnelOnResult(targetPort, publicPort).isSuccess
+
     fun funnelResetResult(): Result<Unit> {
         val (code, out) = chroot.execCapture("timeout 30 ${ts("funnel reset 2>&1")}", 35_000)
         if (code == 0) return Result.success(Unit)
@@ -141,10 +145,22 @@ class TailscaleManager(private val chroot: Chroot) {
         )
     }
 
-    fun funnelOn(targetPort: Int, publicPort: Int = 443): Boolean =
-        funnelOnResult(targetPort, publicPort).isSuccess
+    /** Turns off only one public Funnel port, leaving the other port alive. */
+    fun funnelOffResult(publicPort: Int): Result<Unit> {
+        val (code, out) = chroot.execCapture(
+            "timeout 30 ${ts("funnel --https=$publicPort off")} 2>&1", 35_000,
+        )
+        if (code == 0) return Result.success(Unit)
+        val msg = out.lines().map { it.trim() }.filter { it.isNotEmpty() }.takeLast(6).joinToString(" · ")
+        return Result.failure(
+            IllegalStateException(
+                if (msg.isNotBlank()) msg.take(500)
+                else "tailscale funnel --https=$publicPort off exited $code",
+            ),
+        )
+    }
 
-    fun funnelOff(): Boolean = funnelResetResult().isSuccess
+    fun funnelOff(): Boolean = funnelOffResult(443).isSuccess
 
     /** Command line for the supervised `tailscaled` service. Keeps an adopted node's socket/state. */
     fun daemonCommand(): String {

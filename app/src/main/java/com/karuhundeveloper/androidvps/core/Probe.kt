@@ -138,11 +138,20 @@ object ProcMatch {
         "samba" to Regex("(^|/)(smbd|nmbd)(\\s|$)"),
         "filehome" to Regex("(^|/)filebrowser(\\s|$)"),
         "aipocket" to Regex("dev-server\\.py"),
+        // nginx moves its own -c config path out of the visible ps title on some Android
+        // toolboxes; the dedicated Funnel proxy is the only nginx started with nginx.conf -g.
+        "funnelproxy" to Regex("nginx\\.conf\\s+-g\\s+daemon off|funnel-proxy/(nginx\\.conf|caddyfile)"),
     )
 
     fun idsFor(cmd: String): Set<String> {
         val lower = cmd.lowercase()
         if (lower.contains("androidvps") || lower.contains("hermes-agent/venv") && lower.contains("pip")) return emptySet()
+        // The Funnel reverse proxy runs nginx/Caddy with its own config file. It must stay a
+        // distinct service so stopping the 8088 web server never kills port 8888 (and vice versa).
+        if (lower.contains("funnel-proxy/nginx.conf") ||
+            lower.contains("funnel-proxy/caddyfile") ||
+            lower.contains("avps/funnel-proxy")
+        ) return setOf("funnelproxy")
         // tmux is a shared server: its argv names the first session (e.g. 9router) but killing it
         // would take down every other session hosted in it (hermes, tailscale, AI Pocket).
         if (Regex("(^|/)tmux(\\s|$)").containsMatchIn(lower)) return emptySet()

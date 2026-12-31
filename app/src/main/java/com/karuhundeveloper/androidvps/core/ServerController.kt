@@ -131,6 +131,7 @@ class ServerController(private val ctx: Context) {
     val prober = Prober(paths)
     val terminal = TerminalSession(chroot, paths)
     val settings = Settings(ctx)
+    val funnelProxy = FunnelProxyManager(ctx, paths, chroot)
 
     private val secrets by lazy {
         val key = MasterKey.Builder(ctx)
@@ -792,17 +793,18 @@ class ServerController(private val ctx: Context) {
                         "Tailscale is not connected" +
                             (ts.error?.let { ": $it" } ?: " — open Tailscale and connect this device first.")
                     }
-                    val res = tailscale.funnelOnResult(port)
+                    val res = tailscale.funnelOnResult(port, 443)
                     if (res.isFailure) {
                         error("Tailscale Funnel failed: ${res.exceptionOrNull()?.message ?: "unknown error"}")
                     }
                     val fs = tailscale.funnelStatusChecked()
                     fs.error?.let { error("Could not verify Funnel: $it") }
-                    val match = fs.entries.firstOrNull { it.targetPort == port }
+                    val match = fs.entries.firstOrNull { it.publicPort == 443 && it.targetPort == port }
                         ?: error(
-                            "Tailscale accepted the command but funnel status has no route to :$port. " +
+                            "Tailscale accepted the command but funnel status has no 443 route to :$port. " +
                                 "Run `tailscale funnel status` in Terminal to check.",
                         )
+                    funnelProxy.saveMainPort(port)
                     "Tailscale Funnel ${match.url} → 127.0.0.1:$port"
                 }
                 "ngrok" -> {
@@ -875,28 +877,252 @@ class ServerController(private val ctx: Context) {
             tag
         }
 
-    /** Turns off Tailscale Funnel on this node and verifies no public route remains. */
-    suspend fun disableTailscaleFunnel(): Result<Unit> = runCatching {
-        val res = tailscale.funnelResetResult()
-        if (res.isFailure) {
-            error("Tailscale Funnel reset failed: ${res.exceptionOrNull()?.message ?: "unknown error"}")
+    /** Turns off Tailscale Funnel only on [publicPort], leaving the other Funnel door alive. */
+    suspend fun disableTailscaleFunnel(publicPort: Int): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val res = tailscale.funnelOffResult(publicPort)
+            if (res.isFailure) {
+                error("Tailscale Funnel --https=$publicPort off failed: ${res.exceptionOrNull()?.message ?: "unknown error"}")
+            }
+            val fs = tailscale.funnelStatusChecked()
+            fs.error?.let { error("Could not verify Funnel after --https=$publicPort off: $it") }
+            if (fs.entries.any { it.publicPort == publicPort }) {
+                error("Funnel --https=$publicPort off reported success but port $publicPort is still public: " +
+                    fs.entries.filter { it.publicPort == publicPort }.joinToString { it.url })
+            }
+            if (publicPort == 443) {
+                _state.update { st ->
+                    st.copy(
+                        services = st.services.map {
+                            it.copy(published = it.published.filterNot { tag -> tag.startsWith("Tailscale Funnel") })
+                        },
+                    )
+                }
+            }
+            _state.update { it.copy(publishRev = it.publishRev + 1) }
+            logActivity("Tailscale Funnel port $publicPort turned off")
+            scope.launch { refreshState() }
+            Unit
         }
-        val fs = tailscale.funnelStatusChecked()
-        fs.error?.let { error("Could not verify Funnel after reset: $it") }
-        if (fs.entries.isNotEmpty()) {
-            error("Funnel reset reported success but these routes are still public: " +
-                fs.entries.joinToString { it.url })
+    }
+
+    fun funnelMainPort(): Int = funnelProxy.mainPort()
+
+    /** Changes the local target behind Public Main (443), updating the live Funnel if it is on. */
+    suspend fun setFunnelMainPort(port: Int): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            funnelProxy.validatePort(port)?.let { error(it) }
+            val fs = tailscale.funnelStatusChecked()
+            fs.error?.let { error("Could not read Funnel status: $it") }
+            val mainOn = fs.entries.any { it.publicPort == 443 }
+            if (mainOn) {
+                val res = tailscale.funnelOnResult(port, 443)
+                if (res.isFailure) {
+                    error("Could not point public 443 to 127.0.0.1:$port: ${res.exceptionOrNull()?.message ?: "unknown error"}")
+                }
+                val after = tailscale.funnelStatusChecked()
+                after.error?.let { error("Could not verify Funnel 443: $it") }
+                val entry = after.entries.firstOrNull { it.publicPort == 443 }
+                    ?: error("Tailscale accepted the command but Funnel 443 is not listed")
+                if (entry.targetPort != port) {
+                    error("Funnel 443 points to 127.0.0.1:${entry.targetPort}, expected 127.0.0.1:$port")
+                }
+            }
+            if (!funnelProxy.saveMainPort(port)) error("Could not save main port")
+            _state.update { it.copy(publishRev = it.publishRev + 1) }
+            logActivity("Funnel main target set to 127.0.0.1:$port" + if (mainOn) " (443 updated)" else "")
+            scope.launch { refreshState() }
+            Unit
         }
-        _state.update { st ->
-            st.copy(
-                services = st.services.map {
-                    it.copy(published = it.published.filterNot { tag -> tag.startsWith("Tailscale Funnel") })
-                },
-                publishRev = st.publishRev + 1,
+    }
+
+    /** Turns Public Main (port 443) on/off in isolation from Private Multi-App (8443). */
+    suspend fun setFunnelMain(enabled: Boolean): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (enabled) {
+                val ts = tailscale.status()
+                check(ts.connected) {
+                    "Tailscale is not connected" + (ts.error?.let { ": $it" } ?: " — connect from Tailscale first.")
+                }
+                val port = funnelProxy.mainPort()
+                val res = tailscale.funnelOnResult(port, 443)
+                if (res.isFailure) {
+                    error("Tailscale Funnel failed: ${res.exceptionOrNull()?.message ?: "unknown error"}")
+                }
+                val fs = tailscale.funnelStatusChecked()
+                fs.error?.let { error("Could not verify Funnel 443: $it") }
+                val entry = fs.entries.firstOrNull { it.publicPort == 443 }
+                    ?: error("tailscale accepted the command but Funnel 443 has no public route")
+                if (entry.targetPort != port) {
+                    error("Funnel 443 points to 127.0.0.1:${entry.targetPort}, expected 127.0.0.1:$port")
+                }
+                _state.update { it.copy(publishRev = it.publishRev + 1) }
+                logActivity("Funnel Public Main on: ${entry.url} → 127.0.0.1:$port")
+                scope.launch { refreshState() }
+                "${entry.url} → 127.0.0.1:$port"
+            } else {
+                disableTailscaleFunnel(443).getOrThrow()
+                "Public Main (port 443) turned off."
+            }
+        }
+    }
+
+    /** Turns Private Multi-App (port 8443 → internal proxy 8888) on/off without touching 443. */
+    suspend fun setFunnelPrivate(enabled: Boolean): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (enabled) {
+                val ts = tailscale.status()
+                check(ts.connected) {
+                    "Tailscale is not connected" + (ts.error?.let { ": $it" } ?: " — connect from Tailscale first.")
+                }
+                val probe = lastProbe
+                check(probe.hasNginx || probe.hasCaddy) {
+                    "No nginx/Caddy is installed inside the chroot; the reverse proxy on :${FunnelProxyManager.PROXY_PORT} needs one."
+                }
+                val useCaddy = funnelProxyUsesCaddy(probe)
+                funnelProxy.prepare(useCaddy, funnelProxy.routes()).getOrThrow()
+                ensureServiceDefs()
+                if (_state.value.running) {
+                    applyProxyRunning(useCaddy).getOrThrow()
+                }
+                val res = tailscale.funnelOnResult(FunnelProxyManager.PROXY_PORT, 8443)
+                if (res.isFailure) {
+                    error("Tailscale Funnel failed: ${res.exceptionOrNull()?.message ?: "unknown error"}")
+                }
+                val fs = tailscale.funnelStatusChecked()
+                fs.error?.let { error("Could not verify Funnel 8443: $it") }
+                val entry = fs.entries.firstOrNull { it.publicPort == 8443 }
+                    ?: error("tailscale accepted the command but Funnel 8443 has no public route")
+                if (entry.targetPort != FunnelProxyManager.PROXY_PORT) {
+                    error("Funnel 8443 points to 127.0.0.1:${entry.targetPort}, expected proxy on 127.0.0.1:${FunnelProxyManager.PROXY_PORT}")
+                }
+                _state.update { it.copy(publishRev = it.publishRev + 1) }
+                logActivity("Funnel Private Multi-App on: ${entry.url} → proxy 127.0.0.1:${FunnelProxyManager.PROXY_PORT}")
+                scope.launch { refreshState() }
+                "${entry.url} → proxy 127.0.0.1:${FunnelProxyManager.PROXY_PORT}"
+            } else {
+                disableTailscaleFunnel(8443).getOrThrow()
+                "Private Multi-App (port 8443) turned off."
+            }
+        }
+    }
+
+    /** Ensures the dedicated proxy on :8888 is running; reloads it if already up. */
+    private suspend fun applyProxyRunning(useCaddy: Boolean): Result<String> = runCatching {
+        ensureServiceDefs()
+        funnelProxy.syncConfig(useCaddy, funnelProxy.routes())
+        if (!_state.value.running) return@runCatching "saved; server is stopped"
+        val svc = _state.value.services.firstOrNull { it.id == FunnelProxyManager.SERVICE_ID }
+        if (svc?.status == SvcStatus.RUNNING) {
+            if (!funnelProxy.reload(useCaddy)) {
+                stopServiceNow(FunnelProxyManager.SERVICE_ID)
+                delay(300)
+                if (!startServiceNow(FunnelProxyManager.SERVICE_ID)) {
+                    val log = readLog(FunnelProxyManager.SERVICE_ID, 3).lines().lastOrNull { it.isNotBlank() }
+                    error("Could not start Funnel Proxy on :${FunnelProxyManager.PROXY_PORT}" +
+                        (log?.let { ": ${it.take(200)}" } ?: ""))
+                }
+            }
+            "proxy reloaded on 127.0.0.1:${FunnelProxyManager.PROXY_PORT}"
+        } else {
+            if (!startServiceNow(FunnelProxyManager.SERVICE_ID)) {
+                val log = readLog(FunnelProxyManager.SERVICE_ID, 3).lines().lastOrNull { it.isNotBlank() }
+                error("Could not start Funnel Proxy on :${FunnelProxyManager.PROXY_PORT}" +
+                    (log?.let { ": ${it.take(200)}" } ?: ""))
+            }
+            "proxy running on 127.0.0.1:${FunnelProxyManager.PROXY_PORT}"
+        }
+    }
+
+    /** Saves (adds or edits) a Private Multi-App sub-route, regenerates and reloads the proxy. */
+    suspend fun saveFunnelRoute(
+        routeId: String?,
+        subPath: String,
+        label: String,
+        port: Int,
+    ): Result<FunnelRoute> = withContext(Dispatchers.IO) {
+        runCatching {
+            funnelProxy.validatePort(port)?.let { error(it) }
+            val path = funnelProxy.normalizePath(subPath)
+                ?: error("Sub-path must look like /workspace (letters, digits, . _ ~ -)")
+            val current = funnelProxy.routes()
+            if (current.any { it.path.equals(path, ignoreCase = true) && it.id != routeId }) {
+                error("Sub-path $path already exists")
+            }
+            val existing = routeId?.let { id -> current.firstOrNull { it.id == id } }
+            if (routeId != null && existing == null) error("Route was not found")
+            val route = FunnelRoute(
+                id = existing?.id ?: funnelProxy.newRouteId(),
+                path = path,
+                label = label.trim().take(60),
+                port = port,
+                enabled = existing?.enabled ?: true,
             )
+            val candidate = if (existing != null) current.map { if (it.id == existing.id) route else it }
+            else current + route
+            val probe = lastProbe
+            check(probe.hasNginx || probe.hasCaddy) {
+                "No nginx/Caddy is installed inside the chroot; the reverse proxy on :${FunnelProxyManager.PROXY_PORT} needs one."
+            }
+            val useCaddy = funnelProxyUsesCaddy(probe)
+            funnelProxy.prepare(useCaddy, candidate).getOrThrow()
+            funnelProxy.commitRoutes(candidate)
+            val applied = applyProxyRunning(useCaddy).getOrThrow()
+            _state.update { it.copy(publishRev = it.publishRev + 1) }
+            logActivity("Funnel route ${route.path} → 127.0.0.1:${route.port} saved ($applied)")
+            scope.launch { refreshState() }
+            route
         }
-        logActivity("Tailscale Funnel turned off")
-        refreshState()
+    }
+
+    suspend fun deleteFunnelRoute(id: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val current = funnelProxy.routes()
+            val route = current.firstOrNull { it.id == id } ?: error("Route was not found")
+            val candidate = current.filterNot { it.id == id }
+            val useCaddy = funnelProxyUsesCaddy(lastProbe)
+            funnelProxy.prepare(useCaddy, candidate).getOrThrow()
+            funnelProxy.commitRoutes(candidate)
+            applyProxyRunning(useCaddy).getOrThrow()
+            _state.update { it.copy(publishRev = it.publishRev + 1) }
+            logActivity("Funnel route ${route.path} deleted")
+            scope.launch { refreshState() }
+            Unit
+        }
+    }
+
+    suspend fun setFunnelRouteEnabled(id: String, enabled: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val current = funnelProxy.routes()
+            val route = current.firstOrNull { it.id == id } ?: error("Route was not found")
+            val candidate = current.map { if (it.id == id) it.copy(enabled = enabled) else it }
+            val useCaddy = funnelProxyUsesCaddy(lastProbe)
+            funnelProxy.prepare(useCaddy, candidate).getOrThrow()
+            funnelProxy.commitRoutes(candidate)
+            applyProxyRunning(useCaddy).getOrThrow()
+            _state.update { it.copy(publishRev = it.publishRev + 1) }
+            logActivity("Funnel route ${route.path} ${if (enabled) "enabled" else "disabled"}")
+            scope.launch { refreshState() }
+            Unit
+        }
+    }
+
+    /** Listening localhost ports inside the chroot for the Add Sub-Route auto-detect list. */
+    suspend fun detectListeningPorts(): List<DetectedPort> = withContext(Dispatchers.IO) {
+        val probe = runCatching { prober.probe() }.getOrDefault(lastProbe)
+        val out = mutableListOf<DetectedPort>()
+        for ((port, pid) in probe.portOwners) {
+            if (port <= 0 || port == FunnelProxyManager.PROXY_PORT || port == 443 || port == 8443) continue
+            val proc = probe.procs.firstOrNull { it.pid == pid } ?: continue
+            val ids = ProcMatch.idsFor(proc.cmd)
+            if ("tailscaled" in ids || proc.cmd.lowercase().contains("tailscaled") ||
+                proc.cmd.lowercase().contains("funnel-proxy")
+            ) continue
+            val name = ids.firstOrNull()?.let { knownDetectedLabel(it, probe, pid) }
+                ?: detectedAppName(probe, pid, proc.name)
+            out += DetectedPort(port = port, name = name, cmd = proc.cmd.take(200))
+        }
+        out.distinctBy { it.port }.sortedBy { it.port }
     }
 
     fun setChargeLimit(enabled: Boolean, stopAt: Int? = null, resumeAt: Int? = null, bypass: Boolean? = null) {
@@ -1071,6 +1297,7 @@ class ServerController(private val ctx: Context) {
             append(schedules.jobs.value.count { it.enabled }).append('|')
             append(sharing.sambaInstalled()).append(sharing.fileHomeInstalled())
             append(settings.getString("samba_shares", "root,sdcard")).append(settings.getString("filehome_root", "/root")).append('|')
+
             for (project in projects.state.value) {
                 append(project.id).append(project.enabled).append(project.port)
                 append(project.version).append(project.command).append(project.path).append(';')
@@ -1100,6 +1327,14 @@ class ServerController(private val ctx: Context) {
             )
         } else if (probe.hasNginx) {
             define("nginx", "nginx", "/usr/sbin/nginx -g 'daemon off;'", "/", 8088, true)
+        }
+        if (probe.hasNginx || probe.hasCaddy) {
+            val proxyCaddy = funnelProxyUsesCaddy(probe)
+            funnelProxy.syncConfig(proxyCaddy, funnelProxy.routes())
+            define(
+                FunnelProxyManager.SERVICE_ID, "Funnel Proxy", funnelProxy.proxyCommand(proxyCaddy),
+                "/", FunnelProxyManager.PROXY_PORT, true,
+            )
         }
         phpBinary(probe)?.let { php ->
             define("php", "PHP-FPM", "$php -F -R", "/", null, true)
@@ -1217,6 +1452,9 @@ class ServerController(private val ctx: Context) {
         vps.applyDefaults(defaults)
         defsSignature = signature
     }
+
+    private fun funnelProxyUsesCaddy(probe: Probe): Boolean =
+        probe.hasCaddy && (settings.webServer == "caddy" || !probe.hasNginx)
 
     private fun phpBinary(probe: Probe): String? {
         val version = runtimes.defaultVersion(RuntimeKind.PHP)
@@ -1566,6 +1804,17 @@ class ServerController(private val ctx: Context) {
             defs += ServiceDef("caddy", "Caddy", "Web server · port 8088", 8088, listOf("caddy"))
         } else if (probe.hasNginx) {
             defs += ServiceDef("nginx", "nginx", "Web server · port 8088", 8088, listOf("nginx"), autoStart = true)
+        }
+        if (probe.hasNginx || probe.hasCaddy) {
+            val proxyCaddy = funnelProxyUsesCaddy(probe)
+            defs += ServiceDef(
+                FunnelProxyManager.SERVICE_ID, "Funnel Proxy",
+                "Reverse proxy · port ${FunnelProxyManager.PROXY_PORT}",
+                FunnelProxyManager.PROXY_PORT,
+                listOf(if (proxyCaddy) "caddy" else "nginx"),
+                autoStart = true,
+                endpoint = "http://127.0.0.1:${FunnelProxyManager.PROXY_PORT}",
+            )
         }
         phpBinary(probe)?.let { bin ->
             val ver = runtimes.defaultVersion(RuntimeKind.PHP) ?: "default"
