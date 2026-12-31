@@ -372,7 +372,9 @@ class ServerController(private val ctx: Context) {
                 return@launch
             }
             val target = paths.store.stored() ?: RootfsStore.DEFAULT
-            _state.update { it.copy(installing = true, error = null) }
+            _state.update {
+                it.copy(installing = true, error = null, phase = Rootfs.Phase.Downloading(0, -1))
+            }
             logActivity("Installing Debian 12 arm64 in $target…")
             try {
                 rootfs.install(target) { phase -> _state.update { it.copy(phase = phase) } }

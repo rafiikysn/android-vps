@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -175,6 +176,64 @@ fun HomeScreenV33(
                 Spacer(Modifier.height(4.dp))
                 Text("Root · ${state.rootManager}", fontSize = 11.sp, color = c.muted)
             }
+            if (!hasRootfs && state.installing) {
+                Spacer(Modifier.height(12.dp))
+                val ph = state.phase
+                when (ph) {
+                    is com.karuhundeveloper.androidvps.core.Rootfs.Phase.Downloading -> {
+                        val fraction = if (ph.total > 0) {
+                            (ph.bytes.toFloat() / ph.total.toFloat()).coerceIn(0f, 1f)
+                        } else null
+                        Text(
+                            if (ph.total > 0) {
+                                "Downloading Debian 12 arm64 · ${mbytes(ph.bytes)} of ${mbytes(ph.total)}"
+                            } else {
+                                "Downloading Debian 12 arm64 · ${mbytes(ph.bytes)}"
+                            },
+                            fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.muted,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        if (fraction != null) {
+                            LinearProgressIndicator(
+                                progress = { fraction },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = c.accent,
+                                trackColor = c.line,
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = c.accent,
+                                trackColor = c.line,
+                            )
+                        }
+                    }
+                    is com.karuhundeveloper.androidvps.core.Rootfs.Phase.Extracting -> {
+                        Text(
+                            "Unpacking Debian · ${ph.entries} files",
+                            fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.muted,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = c.accent,
+                            trackColor = c.line,
+                        )
+                    }
+                    else -> Text(
+                        "Starting download…",
+                        fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.muted,
+                    )
+                }
+            }
+            if (!hasRootfs && !state.installing) {
+                val failure = (state.phase as? com.karuhundeveloper.androidvps.core.Rootfs.Phase.Failed)?.message
+                    ?: state.error
+                if (!failure.isNullOrBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("Install failed: $failure", fontSize = 12.sp, lineHeight = 16.sp, color = c.bad)
+                }
+            }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
@@ -189,12 +248,23 @@ fun HomeScreenV33(
                         }
                     }
                     !hasRootfs -> {
+                        val failed = state.phase is com.karuhundeveloper.androidvps.core.Rootfs.Phase.Failed
                         Box(Modifier.weight(1f)) {
-                            V33Button(if (state.installing) "Installing…" else "Install Debian",
-                                primary = true) { controller.installRootfs() }
+                            V33Button(
+                                when {
+                                    state.installing -> "Installing…"
+                                    failed -> "Retry install"
+                                    else -> "Install Debian"
+                                },
+                                primary = true,
+                            ) {
+                                if (!state.installing) controller.installRootfs()
+                            }
                         }
                         Box(Modifier.weight(1f)) {
-                            V33Button("Rescan", primary = false) { controller.rescanRootfs() }
+                            V33Button("Rescan", primary = false) {
+                                if (!state.installing) controller.rescanRootfs()
+                            }
                         }
                     }
                     else -> {
@@ -722,4 +792,13 @@ private fun RowScope.V33SegAction(label: String, accent: Boolean = false, danger
 @Composable
 fun V33Pill(text: String, tone: String, onClick: () -> Unit) {
     Box(Modifier.clickable { onClick() }) { V33Pill(text, tone) }
+}
+
+private fun mbytes(bytes: Long): String = when {
+    bytes <= 0L -> "0 MB"
+    bytes >= 1_000_000_000L ->
+        String.format(java.util.Locale.US, "%.2f GB", bytes / 1_000_000_000.0)
+    bytes >= 1_000_000L ->
+        String.format(java.util.Locale.US, "%.1f MB", bytes / 1_000_000.0)
+    else -> String.format(java.util.Locale.US, "%.0f KB", bytes / 1_000.0)
 }
