@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.karuhundeveloper.androidvps.core.InstallJob
 import com.karuhundeveloper.androidvps.core.SvcStatus
 import com.karuhundeveloper.androidvps.ui.theme.VpsColors
 import com.karuhundeveloper.androidvps.ui.theme.vpsColors
@@ -322,5 +323,63 @@ fun V33SectionTitle(title: String, trailing: @Composable (() -> Unit)? = null) {
         Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.text)
         Spacer(Modifier.weight(1f))
         trailing?.invoke()
+    }
+}
+
+/**
+ * Visible install/operation panel shared by every screen that installs something:
+ * running state, last log lines and a red error line when something failed.
+ */
+@Composable
+fun V33InstallCard(job: InstallJob?, modifier: Modifier = Modifier, maxLines: Int = 8) {
+    if (job == null) return
+    val c = vpsColors()
+    V33Card(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(job.label, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = c.text)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    when {
+                        job.running -> "Installing — you can leave this screen, progress continues."
+                        job.error != null -> "Failed — details below."
+                        job.finishedAt != null -> "Last run finished."
+                        else -> "Not run yet."
+                    },
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    color = c.muted,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            V33Pill(
+                when {
+                    job.running -> "Installing"
+                    job.error != null -> "Failed"
+                    job.finishedAt != null -> "Done"
+                    else -> "Idle"
+                },
+                when {
+                    job.running -> "warn"
+                    job.error != null -> "bad"
+                    job.finishedAt != null -> "ok"
+                    else -> "idle"
+                },
+            )
+        }
+        if (job.error != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(job.error, fontSize = 12.sp, lineHeight = 16.sp, color = c.bad)
+        }
+        if (job.log.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                job.log.takeLast(maxLines).joinToString("\n"),
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                fontFamily = FontFamily.Monospace,
+                color = c.muted,
+            )
+        }
     }
 }

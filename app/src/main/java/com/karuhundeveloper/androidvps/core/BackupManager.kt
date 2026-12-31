@@ -27,10 +27,16 @@ class BackupManager(
     private val projects: ProjectManager,
     private val rootfs: Rootfs,
 ) {
-    private val backupDir = File(paths.rootfs, "root/.avps/backups")
+    private val gfs = GuestFs(paths)
+    private val backupDir = "root/.avps/backups"
 
-    fun list(): List<File> =
-        backupDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()
+    fun list(): List<File> {
+        val root = paths.rootfsPath.trimEnd('/')
+        return gfs.list(backupDir)
+            .filter { it.endsWith(".tar.gz") }
+            .map { File("$root/$backupDir/$it") }
+            .sortedByDescending { it.lastModified() }
+    }
 
     /** Creates a backup inside Debian and returns the host-side file. */
     suspend fun create(onLine: (String) -> Unit = {}): Result<BackupResult> = withContext(Dispatchers.IO) {
@@ -74,7 +80,7 @@ class BackupManager(
                 onLine(line)
             }
         }
-        val file = File(backupDir, name)
+        val file = File(paths.rootfs, "$backupDir/$name")
         if (code != 0 || !file.exists()) {
             val detail = output.toString().trim().takeLast(300)
             return@withContext Result.failure(
@@ -164,11 +170,9 @@ class BackupManager(
             )
         }
 
-        val manifest = File(paths.rootfs, "root/.avps/restore/manifest.json")
-        if (!manifest.exists()) {
-            return@withContext Result.failure(IllegalStateException("The archive has no project manifest."))
-        }
-        val error = projects.importManifest(manifest.readText())
+        val manifestText = gfs.readText("root/.avps/restore/manifest.json")
+            ?: return@withContext Result.failure(IllegalStateException("The archive has no project manifest."))
+        val error = projects.importManifest(manifestText)
         if (error != null) return@withContext Result.failure(IllegalStateException(error))
 
         // Shared-storage projects are backed up beside internal ones. Move their restored
@@ -200,7 +204,7 @@ class BackupManager(
             }
         }
 
-        runCatching { File(paths.rootfs, "root/.avps/restore").deleteRecursively() }
+        gfs.delete("root/.avps/restore")
         runCatching { staged.delete() }
         Result.success(Unit)
     }

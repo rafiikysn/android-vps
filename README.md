@@ -6,7 +6,7 @@
 
 > Modified version of [AndroidVPS](https://github.com/bayurifkialghifari/android-vps) by Bayu Rifki Alghifari (Karuhun Developer), based on v0.8.1, GPL-3.0. Maintained by **rafiikysn**; not affiliated with the original author.
 
-**[Download the latest APK](https://github.com/rafiikysn/android-vps-rooted/releases/latest)**
+**[Download the latest APK](https://github.com/rafiikysn/android-vps/releases/latest)**
 
 ## Features
 
@@ -40,7 +40,7 @@
 
 ## Getting started
 
-1. Install the APK from [Releases](https://github.com/rafiikysn/android-vps-rooted/releases) and grant root access.
+1. Install the APK from [Releases](https://github.com/rafiikysn/android-vps/releases) and grant root access.
 2. Use the detected Debian rootfs, or download one.
 3. Install the stack, then tap **Start server**.
 4. Add runtimes under **Services → Runtimes**.
@@ -92,8 +92,8 @@
 Requires JDK 21 and Android SDK 36.
 
 ```bash
-git clone https://github.com/rafiikysn/android-vps-rooted.git
-cd android-vps-rooted
+git clone https://github.com/rafiikysn/android-vps.git
+cd android-vps
 ./gradlew assembleDebug
 ```
 

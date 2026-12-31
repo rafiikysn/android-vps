@@ -59,19 +59,26 @@ data class Probe(
     val hasNgrok get() = ngrokVersion != null
     val hasPaper get() = paperVersion != null
 
-    /** Pid file alive, or a real listener on the service's port. */
+    /** Pid file alive with the expected process, or a matching process / listener. */
     fun isRunning(id: String): Boolean = isRunning(id, null)
 
-    fun isRunning(id: String, port: Int?): Boolean {
-        if (servicePids.containsKey(id)) return true
-        val known = port ?: KnownPorts.portOf(id)
-        if (known != null && known in portOwners) return true
-        return procs.any { id in ProcMatch.idsFor(it.cmd) }
-    }
+    fun isRunning(id: String, port: Int?): Boolean = pidOf(id, port) != null
 
-    fun pidOf(id: String, port: Int? = null): Int? =
-        servicePids[id] ?: (port ?: KnownPorts.portOf(id))?.let { portOwners[it] }
-            ?: procs.firstOrNull { id in ProcMatch.idsFor(it.cmd) }?.pid
+    /**
+     * A pid only counts as the service when its cmdline matches that service. Without this,
+     * any unrelated app listening on a well-known port (e.g. something else on 8080) makes
+     * the service look Running and a Stop tap would kill the wrong process.
+     */
+    fun pidOf(id: String, port: Int? = null): Int? {
+        fun matches(pid: Int): Boolean {
+            val proc = procs.firstOrNull { it.pid == pid } ?: return false
+            return id in ProcMatch.idsFor(proc.cmd)
+        }
+        servicePids[id]?.let { if (matches(it)) return it }
+        val owner = (port ?: KnownPorts.portOf(id))?.let { portOwners[it] }
+        if (owner != null && matches(owner)) return owner
+        return procs.firstOrNull { id in ProcMatch.idsFor(it.cmd) }?.pid
+    }
 
     fun isEnabled(id: String): Boolean = flags[id] == true
 }
@@ -257,7 +264,7 @@ class Prober(private val paths: Paths) {
             [ -x "${'$'}R/usr/sbin/mariadbd" ] && echo "has.mariadb=1"
             [ -x "${'$'}R/usr/local/bin/caddy" ] && echo "has.caddy=1"
             [ -x "${'$'}R/usr/bin/supervisord" ] && echo "has.supervisor=1"
-            [ -x "${'$'}R/usr/bin/cron" ] && echo "has.cron=1"
+            { [ -x "${'$'}R/usr/sbin/cron" ] || [ -x "${'$'}R/usr/bin/cron" ]; } && echo "has.cron=1"
             for f in "${'$'}R"/var/lib/postgresql/*/main/PG_VERSION; do
               [ -f "${'$'}f" ] && echo "has.postgres=1"
             done

@@ -892,8 +892,8 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                                     Intent.ACTION_VIEW,
                                     Uri.parse(
                                         latest?.let {
-                                            "https://github.com/rafiikysn/android-vps-rooted/releases/tag/${it.tag}"
-                                        } ?: "https://github.com/rafiikysn/android-vps-rooted/releases",
+                                            "https://github.com/rafiikysn/android-vps/releases/tag/${it.tag}"
+                                        } ?: "https://github.com/rafiikysn/android-vps/releases",
                                     ),
                                 ),
                             )

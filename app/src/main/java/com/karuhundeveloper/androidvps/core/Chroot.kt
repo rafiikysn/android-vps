@@ -95,8 +95,11 @@ class Chroot(private val paths: Paths) {
      */
     fun spawn(script: String, logPath: String, donePath: String, tag: String = "vps"): Int {
         val rootfs = rootfs()
+        // The su shell carries Android's PATH (no /usr/bin), so give the guest a Debian PATH
+        // before running installers that call `bash`, `apt-get`, or other guest binaries.
+        val body = "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n" + script
         val inner = MountManager.prelude(rootfs) + "\nexec chroot " + quote(rootfs) +
-            " /bin/bash -c " + quote(script)
+            " /bin/bash -c " + quote(body)
         val hostScript = "unshare -m /system/bin/sh -c " + quote(inner) +
             "; echo \$? > " + quote(donePath)
         val wrapper = buildString {

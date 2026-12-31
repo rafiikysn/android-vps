@@ -127,7 +127,8 @@ class SharingManager(private val ctx: Context, private val paths: Paths) {
         }
 
     /** Installs the Samba daemon inside the chroot. */
-    fun installSamba(): Result<Unit> = runCatching {
+    fun installSamba(progress: (String) -> Unit = {}): Result<Unit> = runCatching {
+        progress("Running apt-get update inside Debian…")
         val res = Root.exec(
             "DEBIAN_FRONTEND=noninteractive apt-get update -qq && " +
                 "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq samba",
@@ -135,6 +136,7 @@ class SharingManager(private val ctx: Context, private val paths: Paths) {
         )
         if (!res.ok) error("apt install samba failed: ${res.text.takeLast(400)}")
         if (!Root.exists(inner("/usr/sbin/smbd"))) error("smbd not found after install")
+        progress("samba package installed")
     }
 
     fun sambaInstalled(): Boolean = Root.exists(inner("/usr/sbin/smbd"))
@@ -142,26 +144,37 @@ class SharingManager(private val ctx: Context, private val paths: Paths) {
     fun sambaCommand(): String = "/usr/sbin/smbd -D -s $SAMBA_CONF"
 
     /** Downloads the FileBrowser Quantum v2 arm64 binary and stages config.yaml. */
-    fun installFileHome(rootPath: String, user: String, password: String, activityLog: Boolean): Result<Unit> =
+    fun installFileHome(
+        rootPath: String,
+        user: String,
+        password: String,
+        activityLog: Boolean,
+        progress: (String) -> Unit = {},
+    ): Result<Unit> =
         runCatching {
             if (user.isBlank() || password.isBlank()) error("FileHome username and password are required")
             val presets = presets()
             val entry = presets.firstOrNull { it.path == rootPath }
+            progress("Preparing shared folder $rootPath…")
             if (entry != null) ensureBinds(listOf(entry)).getOrThrow()
             else Root.mkdirs(inner(rootPath))
 
             val tmp = File(ctx.cacheDir, "filehome-arm64")
+            progress("Downloading FileBrowser Quantum arm64 (~28 MB)…")
             client.newCall(Request.Builder().url(FILEHOME_URL).build()).execute().use { response ->
                 if (!response.isSuccessful) error("Download failed: HTTP ${response.code}")
                 val body = response.body ?: error("Empty download")
                 tmp.outputStream().use { out -> body.byteStream().copyTo(out) }
             }
             if (tmp.length() < 1_000_000L) error("Downloaded binary is too small (${tmp.length()} bytes)")
+            progress("Downloaded ${tmp.length() / 1_000_000} MB — copying into the chroot…")
             Root.mkdirs(inner(FILEHOME_DIR))
             if (!chroot.copyHostFile(tmp.path, FILEHOME_BIN)) error("Could not copy filebrowser into chroot")
             tmp.delete()
             if (!Root.chmod(inner(FILEHOME_BIN), "755")) error("Could not chmod filebrowser")
+            progress("Writing config.yaml…")
             configureFileHome(rootPath, user, password, activityLog).getOrThrow()
+            progress("FileHome binary and config ready")
         }
 
     fun configureFileHome(rootPath: String, user: String, password: String, activityLog: Boolean): Result<Unit> =

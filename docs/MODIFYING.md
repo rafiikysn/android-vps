@@ -19,7 +19,7 @@ Paths below are relative to `app/src/main/java/com/karuhundeveloper/androidvps/`
 2. Register detection and install/remove in `RuntimeManager.kt`.
 3. Register the process and port in `ServerController.kt`.
 4. Add the card in `ui/screens/ServicesScreen.kt`.
-5. Check that the port is free: 3000, 3306, 5432, 8080, 8642, 8790, 20128, 2222.
+5. Check that the port is free: 3000, 3306, 5432, 8080, 8081, 8642, 8790, 20128, 2222.
 
 ## Rules
 

@@ -264,7 +264,9 @@ private fun StackCard(state: ServerState, controller: ServerController) {
             Text("Include MariaDB", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
         }
         Spacer(Modifier.height(10.dp))
-        if (state.stackInstalling) {
+        val stackJob = state.installs["stack"]
+        val stackBusy = stackJob?.running == true
+        if (stackBusy) {
             Text(
                 "Installing packages…",
                 style = MaterialTheme.typography.labelLarge,
@@ -279,9 +281,17 @@ private fun StackCard(state: ServerState, controller: ServerController) {
         } else {
             PrimaryButton("Install stack") { controller.installStack(maria) }
         }
-        if (state.installLog.isNotEmpty()) {
+        if (stackJob?.error != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                stackJob.error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        if (!stackJob?.log.isNullOrEmpty()) {
             Spacer(Modifier.height(14.dp))
-            LogText(state.installLog.takeLast(10), maxLines = 10)
+            LogText(stackJob.log.takeLast(10), maxLines = 10)
         }
     }
 }

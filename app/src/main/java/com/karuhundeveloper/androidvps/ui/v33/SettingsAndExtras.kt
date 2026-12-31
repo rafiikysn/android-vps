@@ -350,8 +350,8 @@ fun SettingsScreenV33(controller: ServerController, onBack: () -> Unit, onOpen: 
             V33Chip("GitHub", Icons.Outlined.OpenInNew, selected = true) { openUrl(ctx, "https://github.com/rafiikysn") }
         })
         V33Divider()
-        V33Row("Source", "github.com/rafiikysn/android-vps-rooted", monoSubtitle = true,
-            onClick = { openUrl(ctx, "https://github.com/rafiikysn/android-vps-rooted") })
+        V33Row("Source", "github.com/rafiikysn/android-vps", monoSubtitle = true,
+            onClick = { openUrl(ctx, "https://github.com/rafiikysn/android-vps") })
         Spacer(Modifier.height(12.dp))
         Text("Modifications © 2026 rafiikysn", fontSize = 11.sp, color = c.muted)
         Spacer(Modifier.height(20.dp))
@@ -501,6 +501,8 @@ fun PaperScreenV33(controller: ServerController, state: ServerState, onBack: () 
     var propsTick by remember { mutableStateOf(0) }
     val installed = state.services.firstOrNull { it.id == "paper" }
     val running = installed?.status == com.karuhundeveloper.androidvps.core.SvcStatus.RUNNING
+    val paperJob = state.installs["paper"]
+    val paperBusy = paperJob?.running == true
     LaunchedEffect(Unit) { versions = runCatching { controller.paper.versions() }.getOrDefault(emptyList()) }
     LaunchedEffect(installed?.id, propsTick) {
         props = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -527,9 +529,18 @@ fun PaperScreenV33(controller: ServerController, state: ServerState, onBack: () 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
                     installed == null -> Box(Modifier.weight(1f)) {
-                        V33Button(if (controller.settings.paperVersion.isBlank()) "Pick a version" else "Install", primary = true) {
-                            if (controller.settings.paperVersion.isBlank()) showVersions = true
-                            else controller.installPaper(controller.settings.paperVersion)
+                        V33Button(
+                            when {
+                                paperBusy -> "Installing…"
+                                controller.settings.paperVersion.isBlank() -> "Pick a version"
+                                else -> "Install"
+                            },
+                            primary = true,
+                        ) {
+                            if (!paperBusy) {
+                                if (controller.settings.paperVersion.isBlank()) showVersions = true
+                                else controller.installPaper(controller.settings.paperVersion)
+                            }
                         }
                     }
                     running -> {
@@ -541,6 +552,10 @@ fun PaperScreenV33(controller: ServerController, state: ServerState, onBack: () 
                     }
                 }
             }
+        }
+        if (paperJob != null) {
+            Spacer(Modifier.height(14.dp))
+            V33InstallCard(paperJob)
         }
         Spacer(Modifier.height(14.dp))
         V33Segmented(listOf("General", "Entities", "System", "Plugins"), tab) { tab = it }
@@ -704,6 +719,8 @@ fun TailscaleScreenV33(controller: ServerController, onBack: () -> Unit) {
     val svc = state.services.firstOrNull { it.id == "tailscaled" }
     val installed = svc != null
     val daemonRunning = svc?.status == com.karuhundeveloper.androidvps.core.SvcStatus.RUNNING
+    val tsJob = state.installs["tailscale"]
+    val tsBusy = tsJob?.running == true
     LaunchedEffect(tick, installed, daemonRunning, state.rootGranted) {
         if (!state.rootGranted) {
             connected = false
@@ -743,18 +760,29 @@ fun TailscaleScreenV33(controller: ServerController, onBack: () -> Unit) {
                 }
                 Box(Modifier.weight(1f)) {
                     V33Button(
-                        when { !installed -> "Install CLI"; daemonRunning -> "Stop daemon"; else -> "Start daemon" },
+                        when {
+                            tsBusy -> "Installing…"
+                            !installed -> "Install CLI"
+                            daemonRunning -> "Stop daemon"
+                            else -> "Start daemon"
+                        },
                         primary = true,
                     ) {
-                        when {
-                            !installed -> controller.installTailscale()
-                            daemonRunning -> controller.stopService("tailscaled")
-                            else -> controller.startService("tailscaled")
+                        if (!tsBusy) {
+                            when {
+                                !installed -> controller.installTailscale()
+                                daemonRunning -> controller.stopService("tailscaled")
+                                else -> controller.startService("tailscaled")
+                            }
+                            tick++
                         }
-                        tick++
                     }
                 }
             }
+        }
+        if (tsJob != null) {
+            Spacer(Modifier.height(14.dp))
+            V33InstallCard(tsJob)
         }
         Spacer(Modifier.height(24.dp))
         FunnelSectionV33(controller, state.rootGranted)
@@ -824,6 +852,9 @@ fun TunnelScreenV33(state: ServerState, controller: ServerController, onBack: ()
                     val tunnels = remember(state.services) { controller.ngrok.readTunnels() }
                     val ngrokSvc = state.services.firstOrNull { it.id == "ngrok" }
                     val ngrokRunning = ngrokSvc?.status == com.karuhundeveloper.androidvps.core.SvcStatus.RUNNING
+                    val ngrokJob = state.installs["ngrok"]
+                    val ngrokBusy = ngrokJob?.running == true
+                    var message by remember { mutableStateOf("") }
                     V33Card {
                         V33Row("Authtoken", if (controller.ngrokToken().isBlank()) "not set" else "saved")
                         Spacer(Modifier.height(8.dp))
@@ -833,9 +864,10 @@ fun TunnelScreenV33(state: ServerState, controller: ServerController, onBack: ()
                             Box(Modifier.weight(1f)) {
                                 V33Button("Save token", primary = true) {
                                     scope.launch {
-                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                             controller.saveNgrokToken(token.trim())
                                         }
+                                        message = res.fold({ "Authtoken saved." }, { "Save failed: ${it.message}" })
                                         controller.syncNow()
                                     }
                                 }
@@ -850,10 +882,20 @@ fun TunnelScreenV33(state: ServerState, controller: ServerController, onBack: ()
                                 }
                             } else {
                                 Box(Modifier.weight(1f)) {
-                                    V33Button("Install CLI", primary = false) { controller.installNgrok() }
+                                    V33Button(if (ngrokBusy) "Installing…" else "Install CLI", primary = false) {
+                                        if (!ngrokBusy) controller.installNgrok()
+                                    }
                                 }
                             }
                         }
+                        if (message.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(message, fontSize = 12.sp, color = c.muted)
+                        }
+                    }
+                    if (ngrokJob != null) {
+                        Spacer(Modifier.height(12.dp))
+                        V33InstallCard(ngrokJob)
                     }
                     Spacer(Modifier.height(14.dp))
                     V33SectionTitle("Tunnels")

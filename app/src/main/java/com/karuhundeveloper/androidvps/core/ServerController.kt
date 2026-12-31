@@ -55,12 +55,25 @@ data class ProcessUi(
     val name: String get() = cmd.substringBefore(' ').substringAfterLast('/')
 }
 
+/**
+ * One visible installer run (stack, Tailscale, ngrok, PaperMC, FileHome, Samba).
+ * Every long operation publishes progress here so a screen never hides what the app is doing.
+ */
+data class InstallJob(
+    val tag: String,
+    val label: String,
+    val running: Boolean = false,
+    val log: List<String> = emptyList(),
+    val error: String? = null,
+    val finishedAt: Long? = null,
+)
+
 data class ServerState(
     val phase: Rootfs.Phase = Rootfs.Phase.Absent,
     val stackInstalled: Boolean = false,
     val installing: Boolean = false,
-    val stackInstalling: Boolean = false,
-    val installLog: List<String> = emptyList(),
+    /** Live/Last install jobs keyed by tag: stack, tailscale, ngrok, paper, filehome, samba. */
+    val installs: Map<String, InstallJob> = emptyMap(),
     val running: Boolean = false,
     val services: List<ServiceUi> = emptyList(),
     val processes: List<ProcessUi> = emptyList(),
@@ -237,6 +250,7 @@ class ServerController(private val ctx: Context) {
         }
         adoptConfiguredRootfs()
         if (rootfs.installed) vps.installScripts()
+        refreshInstallHistory()
         refreshState()
     }
 
@@ -310,7 +324,6 @@ class ServerController(private val ctx: Context) {
         rootfs.refreshInstalled()
         vps.ensureLayout()
         vps.installScripts()
-        prepareAppWritable()
         _state.update {
             it.copy(
                 rootfsPath = clean,
@@ -327,6 +340,7 @@ class ServerController(private val ctx: Context) {
             // that already has Hermes/9Router gets their entries on the very first pass.
             refreshState()
             projects.ensureConfigs()
+            schedules.writeCronFiles()
         }
     }
 
@@ -383,46 +397,57 @@ class ServerController(private val ctx: Context) {
 
     /** Installs nginx + PHP-FPM + Node demo + optional MariaDB inside the adopted tree. */
     fun installStack(withMariaDb: Boolean) {
-        if (stackJob?.isActive == true || !rootfs.installed) return
+        if (_state.value.installs["stack"]?.running == true || !rootfs.installed) return
         stackJob = scope.launch {
-            _state.update { it.copy(stackInstalling = true, installLog = emptyList(), error = null) }
-            logActivity("Installing stack…")
+            setJob("stack", "Server stack") { InstallJob("stack", "Server stack", running = true) }
+            logActivity("Installing server stack…")
             val script = chroot.installScript("scripts/install-stack.sh", "/etc/vps/install-stack.sh")
             if (!script) {
-                _state.update { it.copy(stackInstalling = false) }
-                logActivity("Could not stage the stack installer")
+                failJob("stack", "Server stack", "Could not stage the stack installer.")
+                return@launch
+            }
+            // MariaDB goes through runtime.sh so the admin role + /root/.avps/mariadb.cnf are
+            // created the same way as a standalone install; the stack script alone skipped it.
+            if (withMariaDb && !chroot.installScript("scripts/runtime.sh", "/etc/vps/runtime.sh")) {
+                failJob("stack", "Server stack", "Could not stage the runtime installer.")
                 return@launch
             }
             val work = paths.workDir("stack")
             val logFile = File(work, "stack.log").path
             val doneFile = File(work, "stack.rc").path
-            val env = if (withMariaDb) "AVPS_MARIADB=1 " else "AVPS_MARIADB=0 "
-            chroot.spawn("${env}bash /etc/vps/install-stack.sh", logFile, doneFile)
-            var read = 0
-            var code: Int? = null
-            while (isActive && code == null) {
-                delay(700)
-                val lines = chroot.readLog(logFile, read)
-                if (lines.isNotEmpty()) {
-                    read += lines.size
-                    lines.forEach(::appendInstall)
-                }
-                code = chroot.doneCode(doneFile)
+            val env = "AVPS_MARIADB=0 "
+            val command = if (withMariaDb) {
+                "${env}bash /etc/vps/install-stack.sh && " +
+                    "DEBIAN_FRONTEND=noninteractive bash /etc/vps/runtime.sh mariadb install ''"
+            } else {
+                "${env}bash /etc/vps/install-stack.sh"
             }
-            flushInstall()
+            val pid = chroot.spawn(command, logFile, doneFile)
+            val code = streamInstallJob("stack", "Server stack", logFile, doneFile, pid)
             if (code == 0) {
                 fs.writeText("root/.avps-stack", "1\n")
                 prepareRuntime()
-                appendInstall("Stack ready.")
-                _state.update { it.copy(stackInstalling = false, stackInstalled = true) }
-                logActivity("Stack installed")
+                appendJobLog("stack", "Server stack", listOf("Stack ready."))
+                _state.update { it.copy(stackInstalled = true) }
+                finishJob("stack", "Server stack", 0, "Stack installed")
                 refreshState()
                 projects.ensureConfigs()
                 reconcile()
+                // Bring the new stack up right away when the server is already running, so
+                // the landing page at :8080 works without another tap.
+                if (_state.value.running) {
+                    val ids = buildList {
+                        addAll(listOf("nginx", "php", "node", "cron"))
+                        if (withMariaDb) add("mariadb")
+                    }
+                    for (id in ids) {
+                        val svc = _state.value.services.firstOrNull { it.id == id } ?: continue
+                        if (svc.status != SvcStatus.RUNNING) startServiceNow(id)
+                    }
+                    refreshState()
+                }
             } else {
-                appendInstall("Installer exited with code ${code ?: -1}")
-                _state.update { it.copy(stackInstalling = false) }
-                logActivity("Stack install failed ($code)")
+                finishJob("stack", "Server stack", code)
             }
         }
     }
@@ -750,50 +775,55 @@ class ServerController(private val ctx: Context) {
     fun setPhantomKiller(enabled: Boolean): Boolean =
         if (enabled) PhantomKiller.enable() else PhantomKiller.disable()
 
-    /** Installs an optional extra via a guest shell script; output goes to Activity. */
-    private fun installExtra(tag: String, script: String) {
+    /** Installs an optional extra via a guest shell script; progress is published to [ServerState.installs]. */
+    private fun installExtra(tag: String, label: String, script: String) {
+        if (_state.value.installs[tag]?.running == true) {
+            logActivity("$label install is already running")
+            return
+        }
         scope.launch {
-            if (!ensureReady()) return@launch
+            if (!ensureReady()) {
+                failJob(tag, label, "Root and Debian are required.")
+                return@launch
+            }
             val hostScript = "${pathsRoot}/etc/vps/install-$tag.sh"
             if (!Root.writeText(hostScript, script.replace("\r\n", "\n"), "755")) {
-                logActivity("Could not stage $tag installer")
+                failJob(tag, label, "Could not stage the $label installer.")
                 return@launch
             }
             val work = paths.workDir(tag)
             val logFile = File(work, "$tag.log").path
             val doneFile = File(work, "$tag.rc").path
-            chroot.spawn("/etc/vps/install-$tag.sh", logFile, doneFile, tag)
-            var read = 0
-            var code: Int? = null
-            while (isActive && code == null) {
-                delay(700)
-                val lines = chroot.readLog(logFile, read)
-                if (lines.isNotEmpty()) {
-                    read += lines.size
-                    lines.filter { it.isNotBlank() }.takeLast(20).forEach { logActivity("$tag: ${it.take(160)}") }
-                }
-                code = chroot.doneCode(doneFile)
+            logActivity("Installing $label…")
+            val pid = chroot.spawn("/bin/sh $hostScript", logFile, doneFile, tag)
+            val code = streamInstallJob(tag, label, logFile, doneFile, pid)
+            finishJob(tag, label, code)
+            if (code == 0) {
+                ensureServiceDefs()
+                refreshState()
+                reconcile()
             }
-            logActivity(if (code == 0) "$tag install finished" else "$tag install failed (exit $code)")
-            refreshState()
         }
     }
 
-    fun installTailscale() = installExtra("tailscale", TAILSCALE_INSTALL)
+    fun installTailscale() = installExtra("tailscale", "Tailscale CLI", TAILSCALE_INSTALL)
 
-    fun installNgrok() = installExtra("ngrok", NGROK_INSTALL)
+    fun installNgrok() = installExtra("ngrok", "ngrok CLI", NGROK_INSTALL)
 
     fun installPaper(version: String) {
         settings.paperVersion = version
-        installExtra("paper", paper.installScript(version))
+        installExtra("paper", "PaperMC $version", paper.installScript(version))
     }
 
-    fun saveNgrokToken(token: String) {
-        secrets.edit().putString("ngrok_token", token.trim()).apply()
-        val tunnels = ngrok.readTunnels()
-        if (token.isNotBlank()) ngrok.writeConfig(token.trim(), tunnels)
+    fun saveNgrokToken(token: String): Result<Unit> = runCatching {
+        val clean = token.trim()
+        check(clean.isNotBlank()) { "ngrok authtoken is required" }
+        runCatching { secrets.edit().putString("ngrok_token", clean).apply() }
+        check(ngrok.writeConfig(clean, ngrok.readTunnels())) { "Could not write ngrok.yml" }
+        ensureServiceDefs()
+        reconcile()
         logActivity("ngrok authtoken saved")
-    }
+    }.onFailure { logActivity("ngrok token failed: ${it.message}") }
 
     fun ngrokToken(): String = runCatching { secrets.getString("ngrok_token", "").orEmpty() }.getOrDefault("")
 
@@ -893,7 +923,8 @@ class ServerController(private val ctx: Context) {
             append(probe.tailscaleVersion).append(probe.ngrokVersion).append(probe.paperVersion)
             append(settings.paperVersion).append(ngrok.readTunnels()).append('|')
             append(settings.webServer).append(settings.sshPort).append(settings.sshPasswordAuth)
-            append(token().isNotBlank()).append(schedules.cronInstalled).append('|')
+            append(token().isNotBlank()).append(schedules.cronInstalled)
+            append(schedules.jobs.value.count { it.enabled }).append('|')
             append(sharing.sambaInstalled()).append(sharing.fileHomeInstalled())
             append(settings.getString("samba_shares", "root,sdcard")).append(settings.getString("filehome_root", "/root")).append('|')
             for (project in projects.state.value) {
@@ -942,6 +973,16 @@ class ServerController(private val ctx: Context) {
                 "/", 3306, false,
             )
         }
+        if (probe.hasPostgres) {
+            // initdb owns the cluster as `postgres`, and postgres refuses to run as root.
+            define(
+                "postgres", "PostgreSQL",
+                "setpriv --reuid=postgres --regid=postgres --init-groups /bin/sh -c " +
+                    "'PGV=\$(ls -1 /usr/lib/postgresql | sort -V | tail -n1); " +
+                    "exec /usr/lib/postgresql/\$PGV/bin/postgres -D /var/lib/postgresql/\$PGV/main'",
+                "/", 5432, false,
+            )
+        }
         if (probe.hasSsh) {
             define(
                 "ssh", "OpenSSH",
@@ -951,7 +992,7 @@ class ServerController(private val ctx: Context) {
                 "/", settings.sshPort, true,
             )
         }
-        if (probe.hasCron && schedules.cronInstalled) {
+        if (schedules.cronInstalled) {
             define("cron", "Cron", "/usr/sbin/cron -f", "/", null, true)
         }
         if (probe.hasSupervisor && projects.state.value.any { it.enabled && it.isWorker }) {
@@ -1042,23 +1083,9 @@ class ServerController(private val ctx: Context) {
      * work unchanged, and root-created files are re-chowned on every adoption.
      */
     private fun prepareAppWritable() {
-        val root = paths.rootfsPath.trimEnd('/')
-        val uid = android.os.Process.myUid()
-        val dirs = listOf(
-            "etc/nginx/conf.d", "etc/caddy/conf.d", "etc/supervisor/conf.d", "etc/cron.d",
-            "root/.avps", "root/app", "var/www/html", "root/projects", "var/log/nginx",
-        )
-        val script = buildString {
-            append("chmod o+x ").append(Root.q(root)).append("; ")
-            for (dir in dirs) {
-                val path = Root.q("$root/$dir")
-                append("mkdir -p ").append(path).append("; ")
-                append("chown -R $uid:$uid ").append(path).append(" 2>/dev/null; ")
-                append("chmod -R u+rwX ").append(path).append(" 2>/dev/null; ")
-            }
-            append("true")
-        }
-        Root.exec(script)
+        // Kept as a no-op: under SELinux the app uid cannot write into the rootfs even after
+        // a chown, and chowning /etc/cron.d would make cron ignore the job files. Every
+        // rootfs write now goes through the root shell (GuestFs / Root).
     }
 
     private fun prepareRuntime() {
@@ -1478,93 +1505,153 @@ class ServerController(private val ctx: Context) {
         return SharingManager.presets().filter { it.key in on }
     }
 
-    fun installSamba() {
+    /** Starts a freshly configured service and fails loudly when it does not stay up. */
+    private suspend fun startAndVerify(id: String): Result<Unit> {
+        if (!_state.value.running) return Result.success(Unit)
+        if (startServiceNow(id)) return Result.success(Unit)
+        val last = readLog(id, 4).lines().lastOrNull { it.isNotBlank() }
+        return Result.failure(
+            IllegalStateException(if (last != null) "$id did not start: $last" else "$id did not start. Check its log."),
+        )
+    }
+
+    /**
+     * Runs a Samba/FileHome operation as a controller-scoped job so leaving the screen or
+     * rotating the phone cannot cancel it silently. Progress and the final error stay visible.
+     */
+    private fun startSharingJob(
+        tag: String,
+        label: String,
+        startMessage: String,
+        afterSuccess: String,
+        block: suspend (step: (String) -> Unit) -> Result<Unit>,
+    ) {
+        if (_state.value.installs[tag]?.running == true) {
+            logActivity("$label is busy — wait for the current operation to finish")
+            return
+        }
         scope.launch {
-            if (!ensureReady()) return@launch
-            logActivity("Installing Samba…"); android.util.Log.i("AndroidVPS", "installSamba start")
-            withContext(Dispatchers.IO) {
-                sharing.installSamba().onFailure { logActivity("Samba install failed: ${it.message}"); android.util.Log.e("AndroidVPS", "installSamba fail", it) }
+            setJob(tag, label) { InstallJob(tag, label, running = true, log = listOf(startMessage)) }
+            logActivity("$label: $startMessage")
+            val step: (String) -> Unit = { line ->
+                val clean = line.trim()
+                if (clean.isNotEmpty()) {
+                    appendJobLog(tag, label, listOf(clean))
+                    logActivity("$label: ${clean.take(150)}")
+                }
             }
-            ensureServiceDefs()
-            reconcile()
+            val res = runCatching { block(step) }.getOrElse { Result.failure(it) }
+            res.fold(
+                {
+                    appendJobLog(tag, label, listOf(afterSuccess))
+                    finishJob(tag, label, 0, "$label ready")
+                },
+                { err ->
+                    val msg = err.message ?: "Operation failed"
+                    appendJobLog(tag, label, listOf(msg))
+                    failJob(tag, label, msg)
+                    logActivity("$label failed: ${msg.take(160)}")
+                },
+            )
             refreshState()
+        }
+    }
+
+    /** One-click Samba install: apt install, write the shares, then start and verify. */
+    fun installSamba(user: String, password: String, shares: List<String>) {
+        startSharingJob("samba", "Samba", "Installing Samba (apt)…", "Installed and started. Open smb://<this phone> and sign in.") { step ->
+            if (!ensureReady()) return@startSharingJob Result.failure(IllegalStateException("Root and Debian are required"))
+            val cleanUser = user.trim().ifBlank { "avps" }
+            val pw = password.trim().ifBlank { sambaPassword() }
+            if (pw.isBlank()) return@startSharingJob Result.failure(IllegalStateException("Samba password is required"))
+            val entries = SharingManager.presets().filter { it.key in shares }
+            if (entries.isEmpty()) return@startSharingJob Result.failure(IllegalStateException("Enable at least one shared path"))
+            step("Running apt-get install samba inside Debian…")
+            var res = runCatching { sharing.installSamba { line -> step(line) }.getOrThrow() }
+                .fold({ Result.success(Unit) }, { Result.failure(it) })
+            if (res.isSuccess) {
+                step("Writing smb.conf and account script…")
+                res = sharing.configureSamba(entries, cleanUser, pw)
+            }
+            if (res.isSuccess) {
+                settings.putString("samba_shares", shares.joinToString(","))
+                settings.putString("samba_user", cleanUser)
+                putSecret("samba_password", pw)
+                ensureServiceDefs()
+                reconcile()
+                step("Starting smbd and verifying the process…")
+                res = startAndVerify("samba")
+            }
+            res
         }
     }
 
     /** Saves the Samba config, mounts the selected paths and restarts smbd. */
-    fun saveSamba(user: String, password: String, shares: List<String>, restart: Boolean = true) {
-        android.util.Log.i("AndroidVPS", "saveSamba user=$user shares=$shares")
-        scope.launch {
-            if (!ensureReady()) return@launch
-            settings.putString("samba_shares", shares.joinToString(","))
-            if (password.isNotBlank()) putSecret("samba_password", password)
-            settings.putString("samba_user", user.trim().ifBlank { "avps" })
-            val pw = password.ifBlank { sambaPassword() }
+    fun saveSamba(user: String, password: String, shares: List<String>) {
+        startSharingJob("samba", "Samba", "Saving Samba settings and restarting smbd…", "Saved. Open smb://<this phone> and sign in.") { step ->
+            if (!ensureReady()) return@startSharingJob Result.failure(IllegalStateException("Root and Debian are required"))
+            val cleanUser = user.trim().ifBlank { "avps" }
+            val pw = password.trim().ifBlank { sambaPassword() }
+            if (pw.isBlank()) return@startSharingJob Result.failure(IllegalStateException("Samba password is required"))
             val entries = SharingManager.presets().filter { it.key in shares }
-            if (entries.isEmpty()) {
-                logActivity("Enable at least one Samba path"); android.util.Log.w("AndroidVPS", "no samba shares")
-                return@launch
-            }
-            val res = withContext(Dispatchers.IO) { sharing.configureSamba(entries, user, pw) }
-            if (res.isFailure) {
-                logActivity("Samba config failed: ${res.exceptionOrNull()?.message}"); android.util.Log.e("AndroidVPS", "saveSamba config", res.exceptionOrNull())
-                return@launch
-            }
+            if (entries.isEmpty()) return@startSharingJob Result.failure(IllegalStateException("Enable at least one shared path"))
+            step("Writing smb.conf and account script…")
+            val res = sharing.configureSamba(entries, cleanUser, pw)
+            if (res.isFailure) return@startSharingJob res
+            settings.putString("samba_shares", shares.joinToString(","))
+            settings.putString("samba_user", cleanUser)
+            putSecret("samba_password", pw)
             ensureServiceDefs()
             reconcile()
-            if (restart && _state.value.running) {
-                stopService("samba")
+            if (_state.value.running) {
+                step("Restarting smbd…")
+                stopServiceNow("samba")
                 delay(600)
-                startService("samba")
             }
-            refreshState()
-            logActivity("Samba saved"); android.util.Log.i("AndroidVPS", "saveSamba saved")
+            startAndVerify("samba")
         }
     }
 
-    suspend fun installFileHome(root: String, user: String, password: String, activityLog: Boolean): Result<Unit> {
-        if (!ensureReady()) return Result.failure(IllegalStateException("Root is not ready"))
-        logActivity("Installing FileHome (FileBrowser Quantum)…"); android.util.Log.i("AndroidVPS", "installFileHome start")
-        val res = withContext(Dispatchers.IO) {
-            sharing.installFileHome(root, user, password, activityLog)
+    fun installFileHome(root: String, user: String, password: String, activityLog: Boolean) {
+        startSharingJob("filehome", "FileHome", "Installing FileHome (FileBrowser Quantum)…", "Installed and started. Open http://127.0.0.1:${SharingManager.FILEHOME_PORT} and sign in.") { step ->
+            if (!ensureReady()) return@startSharingJob Result.failure(IllegalStateException("Root is not ready"))
+            step("Preparing shared folder $root…")
+            var res = sharing.installFileHome(root, user, password, activityLog) { line -> step(line) }
+            if (res.isSuccess) {
+                settings.putString("filehome_root", root)
+                settings.putInt("filehome_activity", if (activityLog) 1 else 0)
+                settings.putString("filehome_user", user.trim().ifBlank { "avps" })
+                if (password.isNotBlank()) putSecret("filehome_password", password)
+                ensureServiceDefs()
+                reconcile()
+                step("Starting FileHome and verifying port ${SharingManager.FILEHOME_PORT}…")
+                res = startAndVerify("filehome")
+            }
+            res
         }
-        res.onFailure {
-            logActivity("FileHome install failed: ${it.message}")
-            android.util.Log.e("AndroidVPS", "installFileHome fail", it)
-        }.onSuccess {
-            settings.putString("filehome_root", root)
-            settings.putInt("filehome_activity", if (activityLog) 1 else 0)
-            settings.putString("filehome_user", user.trim().ifBlank { "avps" })
-            if (password.isNotBlank()) putSecret("filehome_password", password)
-        }
-        ensureServiceDefs()
-        reconcile()
-        refreshState()
-        return res
     }
 
-    fun saveFileHome(root: String, user: String, password: String, activityLog: Boolean, restart: Boolean = true) {
-        scope.launch {
-            if (!ensureReady()) return@launch
+    fun saveFileHome(root: String, user: String, password: String, activityLog: Boolean) {
+        startSharingJob("filehome", "FileHome", "Saving FileHome settings and restarting…", "Saved. Open http://127.0.0.1:${SharingManager.FILEHOME_PORT} and sign in.") { step ->
+            if (!ensureReady()) return@startSharingJob Result.failure(IllegalStateException("Root and Debian are required"))
+            val cleanUser = user.trim().ifBlank { "avps" }
+            val pw = password.trim().ifBlank { fileHomePassword() }
+            if (pw.isBlank()) return@startSharingJob Result.failure(IllegalStateException("FileHome password is required"))
+            step("Writing config.yaml…")
+            val res = sharing.configureFileHome(root, cleanUser, pw, activityLog)
+            if (res.isFailure) return@startSharingJob res
             settings.putString("filehome_root", root)
             settings.putInt("filehome_activity", if (activityLog) 1 else 0)
-            if (password.isNotBlank()) putSecret("filehome_password", password)
-            settings.putString("filehome_user", user.trim().ifBlank { "avps" })
-            val pw = password.ifBlank { fileHomePassword() }
-            val res = withContext(Dispatchers.IO) { sharing.configureFileHome(root, user, pw, activityLog) }
-            if (res.isFailure) {
-                logActivity("FileHome config failed: ${res.exceptionOrNull()?.message}")
-                return@launch
-            }
+            settings.putString("filehome_user", cleanUser)
+            putSecret("filehome_password", pw)
             ensureServiceDefs()
             reconcile()
-            if (restart && _state.value.running) {
-                stopService("filehome")
+            if (_state.value.running) {
+                step("Restarting FileHome…")
+                stopServiceNow("filehome")
                 delay(600)
-                startService("filehome")
             }
-            refreshState()
-            logActivity("FileHome saved")
+            startAndVerify("filehome")
         }
     }
 
@@ -1833,8 +1920,11 @@ class ServerController(private val ctx: Context) {
         appendLine("== activity ==")
         _state.value.activity.forEach(::appendLine)
         appendLine()
-        appendLine("== install ==")
-        _state.value.installLog.forEach(::appendLine)
+        appendLine("== installs ==")
+        _state.value.installs.values.forEach { job ->
+            appendLine("-- ${job.tag}: ${job.label} running=${job.running} error=${job.error} --")
+            job.log.takeLast(40).forEach(::appendLine)
+        }
         appendLine()
         appendLine("== projects ==")
         for (project in projects.state.value) {
@@ -1891,27 +1981,148 @@ class ServerController(private val ctx: Context) {
         _state.update { it.copy(activity = (it.activity + "$time  $message").takeLast(200)) }
     }
 
-    private val installBuffer = ArrayList<String>()
-    private var lastInstallPublish = 0L
+    // ---- install job tracking -----------------------------------------------------------
 
-    private fun appendInstall(line: String) {
-        synchronized(installBuffer) {
-            installBuffer += line
-            val now = System.currentTimeMillis()
-            if (now - lastInstallPublish < 200) return
-            lastInstallPublish = now
-            val chunk = installBuffer.toList()
-            installBuffer.clear()
-            _state.update { it.copy(installLog = (it.installLog + chunk).takeLast(600)) }
+    private fun setJob(tag: String, label: String, update: (InstallJob) -> InstallJob) {
+        _state.update { st ->
+            val current = st.installs[tag] ?: InstallJob(tag, label)
+            st.copy(installs = st.installs + (tag to update(current)))
         }
     }
 
-    private fun flushInstall() {
-        synchronized(installBuffer) {
-            if (installBuffer.isEmpty()) return
-            val chunk = installBuffer.toList()
-            installBuffer.clear()
-            _state.update { it.copy(installLog = (it.installLog + chunk).takeLast(600)) }
+    private fun appendJobLog(tag: String, label: String, lines: List<String>) {
+        if (lines.isEmpty()) return
+        setJob(tag, label) { it.copy(log = (it.log + lines).takeLast(300)) }
+    }
+
+    private fun failJob(tag: String, label: String, error: String) {
+        setJob(tag, label) {
+            it.copy(running = false, error = error, finishedAt = System.currentTimeMillis())
+        }
+        logActivity("$label: $error")
+    }
+
+    private fun finishJob(tag: String, label: String, code: Int, onSuccess: String? = null) {
+        if (code == 0) {
+            setJob(tag, label) {
+                it.copy(running = false, error = null, finishedAt = System.currentTimeMillis())
+            }
+            if (onSuccess != null) logActivity(onSuccess)
+            return
+        }
+        val existing = _state.value.installs[tag]?.error?.takeIf { it.isNotBlank() }
+        val last = _state.value.installs[tag]?.log?.lastOrNull { it.isNotBlank() }
+        val base = if (code == -1) "Installer stopped before reporting an exit code." else "Installer failed (exit $code)."
+        val message = existing ?: if (last != null) "$base Last output: ${last.take(180)}" else base
+        setJob(tag, label) {
+            it.copy(running = false, error = message, finishedAt = System.currentTimeMillis())
+        }
+        logActivity("$label failed (exit $code)")
+    }
+
+    /**
+     * Follows a spawned installer log until it exits, publishing every line into
+     * [ServerState.installs] so the UI stays in sync. Returns the exit code, or -1 when
+     * the installer never started / went silent for too long.
+     */
+    private suspend fun streamInstallJob(
+        tag: String,
+        label: String,
+        logPath: String,
+        donePath: String,
+        pid: Int,
+    ): Int {
+        if (pid <= 0) {
+            setJob(tag, label) {
+                it.copy(
+                    running = false,
+                    error = "Could not start the installer process.",
+                    finishedAt = System.currentTimeMillis(),
+                )
+            }
+            logActivity("$label: could not start installer")
+            return -1
+        }
+        setJob(tag, label) { InstallJob(tag, label, running = true) }
+        var read = 0
+        var quiet = 0
+        while (scope.isActive) {
+            delay(600)
+            val lines = chroot.readLog(logPath, read)
+            if (lines.isNotEmpty()) {
+                read += lines.size
+                quiet = 0
+                val clean = lines.map { it.trimEnd() }.filter { it.isNotBlank() }
+                if (clean.isNotEmpty()) {
+                    appendJobLog(tag, label, clean)
+                    clean.takeLast(2).forEach { logActivity("$label: ${it.take(150)}") }
+                }
+            } else {
+                quiet++
+                if (quiet >= 900) {
+                    setJob(tag, label) {
+                        it.copy(
+                            running = false,
+                            error = "No output for ~9 minutes — installer may be stuck. Tap Install to retry.",
+                            finishedAt = System.currentTimeMillis(),
+                        )
+                    }
+                    logActivity("$label: no output for ~9 minutes, stopped watching")
+                    return -1
+                }
+            }
+            val code = chroot.doneCode(donePath)
+            if (code != null) {
+                val tail = chroot.readLog(logPath, read)
+                    .map { it.trimEnd() }.filter { it.isNotBlank() }
+                if (tail.isNotEmpty()) {
+                    appendJobLog(tag, label, tail)
+                    tail.takeLast(2).forEach { logActivity("$label: ${it.take(150)}") }
+                }
+                return code
+            }
+        }
+        return -1
+    }
+
+    /**
+     * Reloads the last installer output from disk so a fresh app process still shows what
+     * happened in a previous run (previously it vanished with the in-memory log).
+     */
+    private fun refreshInstallHistory() {
+        val known = listOf(
+            "stack" to "Server stack",
+            "tailscale" to "Tailscale CLI",
+            "ngrok" to "ngrok CLI",
+            "paper" to "PaperMC",
+            "filehome" to "FileHome",
+            "samba" to "Samba",
+        )
+        for ((tag, label) in known) {
+            if (_state.value.installs.containsKey(tag)) continue
+            val work = paths.workDir(tag)
+            val logFile = File(work, "$tag.log")
+            if (!logFile.exists()) continue
+            val rcFile = File(work, "$tag.rc")
+            val rc = rcFile.takeIf { it.exists() }?.let { runCatching { it.readText().trim().toInt() }.getOrNull() }
+            val lines = runCatching {
+                logFile.readLines().map { it.trimEnd() }.filter { it.isNotBlank() }.takeLast(200)
+            }.getOrDefault(emptyList())
+            val error = when {
+                rc == null -> "Last run did not finish (no exit code recorded). Check the log below."
+                rc != 0 -> "Previous install failed (exit $rc)." +
+                    (lines.lastOrNull()?.let { " Last output: ${it.take(180)}" } ?: "")
+                else -> null
+            }
+            val job = InstallJob(
+                tag = tag,
+                label = label,
+                running = false,
+                log = lines,
+                error = error,
+                finishedAt = rcFile.takeIf { it.exists() }?.lastModified(),
+            )
+            _state.update { it.copy(installs = it.installs + (tag to job)) }
         }
     }
 

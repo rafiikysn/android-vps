@@ -91,7 +91,9 @@ shutdown_all() {
 trap shutdown_all TERM INT
 
 # One-time prep that must happen before sshd or nginx can start.
-mkdir -p /run/sshd /run/php /run/mysqld /var/log/nginx
+mkdir -p /run/sshd /run/php /run/mysqld /run/postgresql /var/log/nginx
+chown postgres:postgres /run/postgresql 2>/dev/null || true
+chmod 2775 /run/postgresql 2>/dev/null || true
 if [ -x /usr/bin/ssh-keygen ] && ! ls /etc/ssh/ssh_host_*_key >/dev/null 2>&1; then
   ssh-keygen -A >/dev/null 2>&1 || true
 fi

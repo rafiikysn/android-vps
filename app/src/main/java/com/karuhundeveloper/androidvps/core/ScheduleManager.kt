@@ -39,9 +39,10 @@ class ScheduleManager(
     private val rootfs: Rootfs,
 ) {
     private val store = File(paths.files, "schedules.json")
-    private val cronDir = File(paths.rootfs, "etc/cron.d")
-    private val jobDir = File(paths.rootfs, "root/.avps/jobs")
-    private val logDir = File(paths.rootfs, "root/.avps/logs/jobs")
+    private val gfs = GuestFs(paths)
+    private val cronDir = "etc/cron.d"
+    private val jobDir = "root/.avps/jobs"
+    private val logDir = "root/.avps/logs/jobs"
 
     private val _jobs = MutableStateFlow<List<ScheduledJob>>(emptyList())
     private val _busy = MutableStateFlow<String?>(null)
@@ -62,7 +63,7 @@ class ScheduleManager(
     }
 
     val cronInstalled: Boolean
-        get() = File(paths.rootfs, "usr/sbin/cron").exists()
+        get() = gfs.exists("usr/sbin/cron") || gfs.exists("usr/bin/cron")
 
     fun find(id: String): ScheduledJob? = _jobs.value.firstOrNull { it.id == id }
 
@@ -115,10 +116,8 @@ class ScheduleManager(
         _jobs.value = _jobs.value.filterNot { it.id == id }
         save()
         writeCronFiles()
-        runCatching {
-            File(logDir, "$id.log").delete()
-            File(logDir, "$id.log.1").delete()
-        }
+        gfs.delete("$logDir/$id.log")
+        gfs.delete("$logDir/$id.log.1")
         _message.value = "Deleted ${job.name}."
         onChanged?.invoke()
     }
@@ -145,11 +144,8 @@ class ScheduleManager(
     }
 
     fun readLog(id: String, maxLines: Int = 80): List<String> {
-        val file = File(logDir, "$id.log")
-        if (!file.exists()) return listOf("No runs yet.")
-        return runCatching {
-            file.readLines().takeLast(maxLines).ifEmpty { listOf("No runs yet.") }
-        }.getOrDefault(listOf("Could not read the log."))
+        val text = gfs.readText("$logDir/$id.log") ?: return listOf("No runs yet.")
+        return text.lines().takeLast(maxLines).ifEmpty { listOf("No runs yet.") }
     }
 
     /**
@@ -157,25 +153,31 @@ class ScheduleManager(
      * removes files for deleted or paused jobs. Cron notices changed files within a minute.
      */
     fun writeCronFiles() {
-        if (!rootfs.installed) return
+        // rootfs.installed is only filled in after the first probe, and init() runs before it.
+        if (!gfs.exists("etc")) return
         runCatching {
-            cronDir.mkdirs()
-            jobDir.mkdirs()
-            logDir.mkdirs()
+            gfs.mkdirs(cronDir)
+            gfs.mkdirs(jobDir)
+            gfs.mkdirs(logDir)
             val enabled = _jobs.value.filter { it.enabled }
             val keepCron = enabled.map { "avps-${it.id}" }.toSet()
             val keepScripts = enabled.map { "avps-${it.id}.sh" }.toSet()
-            cronDir.listFiles()?.forEach { file ->
-                if (file.name.startsWith("avps-") && file.name !in keepCron) file.delete()
+            gfs.list(cronDir).forEach { name ->
+                if (name.startsWith("avps-") && name !in keepCron) gfs.delete("$cronDir/$name")
             }
-            jobDir.listFiles()?.forEach { file ->
-                if (file.name.startsWith("avps-") && file.name !in keepScripts) file.delete()
+            gfs.list(jobDir).forEach { name ->
+                if (name.startsWith("avps-") && name !in keepScripts) gfs.delete("$jobDir/$name")
             }
             for (job in enabled) {
-                val script = File(jobDir, "avps-${job.id}.sh")
-                script.writeText(runnerScript(job))
-                script.setExecutable(true)
-                File(cronDir, "avps-${job.id}").writeText(cronLine(job))
+                // Written through the root shell, so the files end up owned by root — cron
+                // ignores files in /etc/cron.d owned by anyone else or writable by others.
+                gfs.writeText("$jobDir/avps-${job.id}.sh", runnerScript(job), "755")
+                gfs.writeText("$cronDir/avps-${job.id}", cronLine(job), "644")
+            }
+            // Overwriting an old file keeps its owner; force root in case it was chowned before.
+            val owned = enabled.flatMap { listOf("$jobDir/avps-${it.id}.sh", "$cronDir/avps-${it.id}") }
+            if (owned.isNotEmpty()) {
+                Root.exec("chown root:root " + owned.joinToString(" ") { Root.q(gfs.abs(it)) } + " 2>/dev/null; true")
             }
         }
     }
@@ -209,19 +211,23 @@ class ScheduleManager(
 
     private fun appendLog(job: ScheduledJob, text: String, exit: Int) {
         runCatching {
-            logDir.mkdirs()
-            val file = File(logDir, "${job.id}.log")
-            if (file.length() > 2L * 1024 * 1024) {
-                file.renameTo(File(logDir, "${job.id}.log.1"))
+            gfs.mkdirs(logDir)
+            val rel = "$logDir/${job.id}.log"
+            val current = gfs.readText(rel).orEmpty()
+            val kept = if (current.length > 2 * 1024 * 1024) {
+                gfs.writeText("$logDir/${job.id}.log.1", current)
+                ""
+            } else {
+                current
             }
             val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-            file.appendText("\n== manual run $stamp\nexit $exit\n$text\n")
+            gfs.writeText(rel, kept + "\n== manual run $stamp\nexit $exit\n$text\n")
         }
     }
 
     /** Installs the Debian cron package. Returns an error message, or null on success. */
     private fun ensureCron(): String? {
-        if (!rootfs.installed) return "Install Debian first."
+        if (!gfs.exists("etc/os-release")) return "Install Debian first."
         if (cronInstalled) return null
         val output = StringBuilder()
         val code = runCatching {

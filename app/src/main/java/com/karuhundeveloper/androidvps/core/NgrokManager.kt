@@ -19,14 +19,22 @@ class NgrokManager(private val chroot: Chroot) {
     fun configExists(): Boolean =
         chroot.execCapture("[ -f $CONFIG ] && echo yes").second.trim() == "yes"
 
+    private fun yamlQuote(value: String): String =
+        "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ") + "\""
+
     /** Writes authtoken + all tunnel definitions; `ngrok start --all` uses them. */
     fun writeConfig(authToken: String, tunnels: Map<String, Int>): Boolean {
+        val cleanToken = authToken.trim()
+        if (cleanToken.isBlank()) return false
+        val valid = tunnels
+            .filterKeys { it.matches(Regex("[A-Za-z0-9_-]+")) }
+            .filterValues { it in 1..65535 }
         val yml = buildString {
             appendLine("version: \"2\"")
-            appendLine("authtoken: ${authToken.trim()}")
-            if (tunnels.isNotEmpty()) {
+            appendLine("authtoken: ${yamlQuote(cleanToken)}")
+            if (valid.isNotEmpty()) {
                 appendLine("tunnels:")
-                for ((name, port) in tunnels) {
+                for ((name, port) in valid) {
                     appendLine("  $name:")
                     appendLine("    proto: http")
                     appendLine("    addr: $port")
@@ -42,8 +50,10 @@ class NgrokManager(private val chroot: Chroot) {
     }
 
     fun addTunnel(name: String, port: Int, authToken: String): Boolean {
+        val clean = name.trim()
+        if (!clean.matches(Regex("[A-Za-z0-9_-]+")) || port !in 1..65535) return false
         val current = readTunnels()
-        current[name] = port
+        current[clean] = port
         return writeConfig(authToken, current)
     }
 
@@ -91,5 +101,14 @@ class NgrokManager(private val chroot: Chroot) {
         }
     }.getOrDefault(emptyList())
 
-    fun daemonCommand(): String = "ngrok start --all --config $CONFIG"
+    /**
+     * `start --all` exits immediately when the config has no tunnels yet (token saved but
+     * nothing published), so fall back to a plain HTTP tunnel on the web server port.
+     */
+    fun daemonCommand(): String =
+        if (readTunnels().isEmpty()) {
+            "ngrok http 8080 --log=stdout --config=$CONFIG"
+        } else {
+            "ngrok start --all --log=stdout --config=$CONFIG"
+        }
 }

@@ -134,24 +134,5 @@ http.createServer((req, res) => {
 }).listen(port, '0.0.0.0', () => console.log('node listening on ' + port));
 EOF
 
-if [ "$AVPS_MARIADB" = "1" ]; then
-  echo "== mariadb"
-  if apt-get install -y --no-install-recommends mariadb-server; then
-    mkdir -p /run/mysqld /var/lib/mysql /etc/mysql/mariadb.conf.d
-    if [ ! -d /var/lib/mysql/mysql ]; then
-      mariadb-install-db --user=root --datadir=/var/lib/mysql --skip-test-db || true
-    fi
-    cat > /etc/mysql/mariadb.conf.d/99-androidvps.cnf <<'EOF'
-[mysqld]
-bind-address = 127.0.0.1
-innodb_use_native_aio = 0
-skip-name-resolve
-EOF
-    echo "mariadb installed"
-  else
-    echo "!! mariadb install failed (continuing)"
-  fi
-fi
-
 apt-get clean
 echo "== done"

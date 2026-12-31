@@ -180,9 +180,9 @@ class Updater(private val ctx: Context) {
     }.getOrDefault("Changelog is not bundled in this build.")
 
     companion object {
-        private const val API = "https://api.github.com/repos/rafiikysn/android-vps-rooted"
+        private const val API = "https://api.github.com/repos/rafiikysn/android-vps"
         private const val RAW_CHANGELOG =
-            "https://raw.githubusercontent.com/rafiikysn/android-vps-rooted/main/CHANGELOG.md"
+            "https://raw.githubusercontent.com/rafiikysn/android-vps/main/CHANGELOG.md"
 
         fun parseReleases(json: String): List<AppRelease> {
             if (json.isBlank()) return emptyList()

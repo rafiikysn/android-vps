@@ -63,7 +63,7 @@ class DatabaseManager(
         _state.value = _state.value.copy(credentials = loadCredentials())
     }
 
-    fun installed(): Boolean = File(paths.rootfs, "usr/sbin/mariadbd").exists()
+    fun installed(): Boolean = Root.exists("${paths.rootfsPath.trimEnd('/')}/usr/sbin/mariadbd")
 
     suspend fun refresh(): Unit = withContext(Dispatchers.IO) {
         val installed = installed()

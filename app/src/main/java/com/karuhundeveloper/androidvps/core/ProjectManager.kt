@@ -79,6 +79,7 @@ class ProjectManager(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val manifest = File(paths.files, "projects.json")
+    private val gfs = GuestFs(paths)
 
     private val _projects = MutableStateFlow<List<Project>>(emptyList())
     private val _busy = MutableStateFlow<String?>(null)
@@ -162,8 +163,8 @@ class ProjectManager(
             storage = storage,
         )
 
-        val dir = projectDir(project)
-        if (!dir.exists() && !dir.mkdirs()) return "Could not create ${project.path}."
+        val dir = projectHostDir(project)
+        if (!Root.exists(dir) && !Root.mkdirs(dir)) return "Could not create ${project.path}."
         if (project.gitUrl.isBlank()) scaffold(project, dir)
         _projects.update { it + project }
         save()
@@ -215,7 +216,7 @@ class ProjectManager(
         if (existing.enabled && existing.hasProcess) onStopService?.invoke(existing.serviceId)
         removeSite(existing)
         removeWorker(existing)
-        File(projectDir(existing), "ecosystem.config.js").delete()
+        Root.remove("${projectHostDir(existing)}/ecosystem.config.js")
 
         val updated = existing.copy(
             name = cleanName,
@@ -286,7 +287,7 @@ class ProjectManager(
 
     fun nextPort(): Int {
         val used = _projects.value.map { it.port }.toSet() + RESERVED_PORTS
-        return (8081..8999).firstOrNull { it !in used } ?: 8090
+        return (8082..8999).firstOrNull { it !in used } ?: 8090
     }
 
     /**
@@ -344,8 +345,8 @@ class ProjectManager(
     }
 
     private fun writeNginxSite(project: Project) {
-        val dir = File(paths.rootfs, "etc/nginx/conf.d")
-        dir.mkdirs()
+        val dir = "etc/nginx/conf.d"
+        gfs.mkdirs(dir)
         val root = guestWebRoot(project)
         val tryFiles = if (project.runtime == ProjectRuntime.PHP) {
             "try_files \$uri \$uri/ /index.php?\$query_string;"
@@ -383,12 +384,12 @@ class ProjectManager(
                 }
             }
         """.trimIndent()
-        File(dir, "avps-${project.slug}.conf").writeText(body + "\n")
+        gfs.writeText("$dir/avps-${project.slug}.conf", body + "\n")
     }
 
     private fun writeCaddySite(project: Project) {
-        val dir = File(paths.rootfs, "etc/caddy/conf.d")
-        dir.mkdirs()
+        val dir = "etc/caddy/conf.d"
+        gfs.mkdirs(dir)
         val root = guestWebRoot(project)
         val php = if (project.runtime == ProjectRuntime.PHP) {
             "\tphp_fastcgi unix//run/php/php-fpm.sock\n"
@@ -403,17 +404,17 @@ class ProjectManager(
             appendLine("\tfile_server")
             appendLine("}")
         }
-        File(dir, "avps-${project.slug}.caddy").writeText(body)
+        gfs.writeText("$dir/avps-${project.slug}.caddy", body)
     }
 
     private fun removeSite(project: Project) {
-        File(paths.rootfs, "etc/nginx/conf.d/avps-${project.slug}.conf").delete()
-        File(paths.rootfs, "etc/caddy/conf.d/avps-${project.slug}.caddy").delete()
+        gfs.delete("etc/nginx/conf.d/avps-${project.slug}.conf")
+        gfs.delete("etc/caddy/conf.d/avps-${project.slug}.caddy")
     }
 
     private fun writeEcosystem(project: Project) {
-        val dir = projectDir(project)
-        dir.mkdirs()
+        val dir = projectHostDir(project)
+        Root.mkdirs(dir)
         val parts = splitCommand(render(project))
         val script = jsString(parts.firstOrNull() ?: "npm")
         val args = jsString(parts.drop(1).joinToString(" "))
@@ -436,16 +437,16 @@ class ProjectManager(
               }]
             }
         """.trimIndent()
-        File(dir, "ecosystem.config.js").writeText(body + "\n")
+        Root.writeText("$dir/ecosystem.config.js", body + "\n")
     }
 
     private fun writeWorker(project: Project) {
-        val workerDir = File(paths.rootfs, "root/.avps/workers")
-        val logDir = File(paths.rootfs, "root/.avps/logs")
-        val confDir = File(paths.rootfs, "etc/supervisor/conf.d")
-        workerDir.mkdirs()
-        logDir.mkdirs()
-        confDir.mkdirs()
+        val workerDir = "root/.avps/workers"
+        val logDir = "root/.avps/logs"
+        val confDir = "etc/supervisor/conf.d"
+        gfs.mkdirs(workerDir)
+        gfs.mkdirs(logDir)
+        gfs.mkdirs(confDir)
 
         val env = processEnv(project)
         val exports = env.entries.joinToString("\n") { (k, v) -> "export $k=${shQuote(v)}" }
@@ -455,8 +456,7 @@ class ProjectManager(
             appendLine(exports)
             appendLine("exec /bin/sh -c ${shQuote(render(project))}")
         }
-        File(workerDir, "${project.slug}.sh").writeText(script)
-        File(workerDir, "${project.slug}.sh").setExecutable(true)
+        gfs.writeText("$workerDir/${project.slug}.sh", script, "755")
 
         val conf = """
             [program:avps-${project.slug}]
@@ -472,12 +472,12 @@ class ProjectManager(
             stdout_logfile_maxbytes=1MB
             stderr_logfile_maxbytes=1MB
         """.trimIndent()
-        File(confDir, "avps-${project.slug}.conf").writeText(conf + "\n")
+        gfs.writeText("$confDir/avps-${project.slug}.conf", conf + "\n")
     }
 
     private fun removeWorker(project: Project) {
-        File(paths.rootfs, "etc/supervisor/conf.d/avps-${project.slug}.conf").delete()
-        File(paths.rootfs, "root/.avps/workers/${project.slug}.sh").delete()
+        gfs.delete("etc/supervisor/conf.d/avps-${project.slug}.conf")
+        gfs.delete("root/.avps/workers/${project.slug}.sh")
     }
 
     fun processArgv(project: Project): List<String> = when (project.mode) {
@@ -506,10 +506,9 @@ class ProjectManager(
                 "/root/.nvm/versions/node/v${project.version}/bin"
             }
             ProjectRuntime.GO -> "/root/.gvm/versions/go${project.version}/bin"
-            ProjectRuntime.PYTHON -> File(paths.rootfs, "root/.local/share/uv/python")
-                .listFiles()
-                ?.firstOrNull { it.name.contains(project.version) }
-                ?.let { "/root/.local/share/uv/python/${it.name}/bin" }
+            ProjectRuntime.PYTHON -> gfs.list("root/.local/share/uv/python")
+                .firstOrNull { it.contains(project.version) }
+                ?.let { "/root/.local/share/uv/python/$it/bin" }
                 .orEmpty()
             else -> ""
         }
@@ -538,30 +537,31 @@ class ProjectManager(
         rotateLogs(project)
         val files = when {
             project.isWorker -> listOf(
-                File(paths.rootfs, "root/.avps/logs/${project.slug}.log"),
-                File(paths.rootfs, "root/.avps/logs/${project.slug}.err.log"),
+                "root/.avps/logs/${project.slug}.log",
+                "root/.avps/logs/${project.slug}.err.log",
             )
-            project.isSite -> listOf(File(paths.rootfs, "var/log/nginx/error.log"))
+            project.isSite -> listOf("var/log/nginx/error.log")
             else -> emptyList()
         }
         val lines = ArrayList<String>()
-        for (file in files) {
-            if (!file.exists()) continue
-            runCatching { file.useLines { it.toList() } }
-                .getOrDefault(emptyList())
-                .takeLast(80)
-                .forEach { lines += it }
+        for (rel in files) {
+            val text = gfs.readText(rel) ?: continue
+            text.lines().takeLast(80).forEach { lines += it }
         }
         return lines.takeLast(80)
     }
 
     fun pm2Available(version: String): Boolean =
-        File(paths.rootfs, "root/.nvm/versions/node/v$version/bin/pm2-runtime").exists()
+        gfs.exists("root/.nvm/versions/node/v$version/bin/pm2-runtime")
 
     private fun rotateLogs(project: Project) {
-        val dir = File(paths.rootfs, "root/.avps/logs")
-        Logs.rotate(File(dir, "${project.slug}.log"))
-        Logs.rotate(File(dir, "${project.slug}.err.log"))
+        for (name in listOf("${project.slug}.log", "${project.slug}.err.log")) {
+            val f = Root.q(gfs.abs("root/.avps/logs/$name"))
+            Root.exec(
+                "if [ -f $f ] && [ \"\$(stat -c%s $f 2>/dev/null || echo 0)\" -ge ${Logs.MAX_BYTES} ]; then " +
+                    "mv -f $f \"$f.1\" 2>/dev/null; fi; true",
+            )
+        }
     }
 
     fun runtimeVersions(runtime: ProjectRuntime): List<String> = when (runtime) {
@@ -607,12 +607,12 @@ class ProjectManager(
         }
     }
 
-    private fun scaffold(project: Project, dir: File) {
+    private fun scaffold(project: Project, dir: String) {
         when (project.runtime) {
             ProjectRuntime.PHP -> {
-                val public = File(dir, project.webRoot)
-                public.mkdirs()
-                File(public, "index.php").writeText(
+                val public = if (project.webRoot == ".") dir else "$dir/${project.webRoot}"
+                Root.mkdirs(public)
+                Root.writeText("$public/index.php",
                     """
                     <!doctype html>
                     <html lang="en">
@@ -626,9 +626,9 @@ class ProjectManager(
                 )
             }
             ProjectRuntime.STATIC -> {
-                val public = File(dir, project.webRoot)
-                public.mkdirs()
-                File(public, "index.html").writeText(
+                val public = if (project.webRoot == ".") dir else "$dir/${project.webRoot}"
+                Root.mkdirs(public)
+                Root.writeText("$public/index.html",
                     """
                     <!doctype html>
                     <html lang="en">
@@ -640,7 +640,7 @@ class ProjectManager(
                 )
             }
             ProjectRuntime.NODE -> {
-                File(dir, "package.json").writeText(
+                Root.writeText("$dir/package.json",
                     """
                     {
                       "name": "${project.slug}",
@@ -650,7 +650,7 @@ class ProjectManager(
                     }
                     """.trimIndent() + "\n",
                 )
-                File(dir, "server.js").writeText(
+                Root.writeText("$dir/server.js",
                     """
                     const http = require('http');
                     const port = Number(process.env.PORT || 3000);
@@ -669,7 +669,7 @@ class ProjectManager(
                 )
             }
             ProjectRuntime.PYTHON -> {
-                File(dir, "app.py").writeText(
+                Root.writeText("$dir/app.py",
                     """
                     import json, os
                     from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -690,8 +690,8 @@ class ProjectManager(
                 )
             }
             ProjectRuntime.GO -> {
-                File(dir, "go.mod").writeText("module ${project.slug}\n\ngo 1.22\n")
-                File(dir, "main.go").writeText(
+                Root.writeText("$dir/go.mod", "module ${project.slug}\n\ngo 1.22\n")
+                Root.writeText("$dir/main.go",
                     """
                     package main
 
@@ -757,6 +757,18 @@ class ProjectManager(
             File(paths.sharedProjects, project.slug)
         } else {
             File(paths.rootfs, "root/projects/${project.slug}")
+        }
+
+    /**
+     * Absolute path of the project folder for shell use. Internal projects live inside
+     * the rootfs, which the app uid cannot write to under SELinux; everything goes
+     * through the root shell instead.
+     */
+    private fun projectHostDir(project: Project): String =
+        if (project.storage == ProjectStorage.SHARED) {
+            File(paths.sharedProjects, project.slug).path
+        } else {
+            gfs.abs("root/projects/${project.slug}")
         }
 
     /** Human-readable host path for the project folder. */
@@ -975,7 +987,7 @@ class ProjectManager(
     private fun shQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     companion object {
-        private val RESERVED_PORTS = setOf(8080, 3000, 2222, 3306, 5432, 2019)
+        private val RESERVED_PORTS = setOf(8080, 8081, 3000, 2222, 3306, 5432, 2019, 8642, 20128, 4040, 25565)
         private val SLUG_PATTERN = Regex("[a-z0-9][a-z0-9-]{0,47}")
 
         /** Folders that need symlink support, so they live in app storage for shared projects. */

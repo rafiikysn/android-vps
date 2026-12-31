@@ -358,6 +358,9 @@ class RuntimeManager(
         if (probe.hasMariaDb) {
             list += RuntimeUi("mariadb", RuntimeKind.MARIADB, "system", "MariaDB", true, detail = "/usr/sbin/mariadbd")
         }
+        if (probe.hasPostgres) {
+            list += RuntimeUi("postgres", RuntimeKind.POSTGRES, "system", "PostgreSQL", true, detail = "/var/lib/postgresql · port 5432")
+        }
         if (probe.hasSsh) {
             list += RuntimeUi("ssh", RuntimeKind.SSH, "system", "OpenSSH", true, detail = "/usr/sbin/sshd")
         }

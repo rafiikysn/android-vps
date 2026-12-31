@@ -52,6 +52,7 @@ import com.karuhundeveloper.androidvps.core.BotEngine
 import com.karuhundeveloper.androidvps.core.ServerController
 import com.karuhundeveloper.androidvps.core.ShareEntry
 import com.karuhundeveloper.androidvps.core.SharingManager
+import com.karuhundeveloper.androidvps.core.SvcStatus
 import com.karuhundeveloper.androidvps.service.TelegramBotService
 import com.karuhundeveloper.androidvps.ui.theme.vpsColors
 import kotlinx.coroutines.launch
@@ -274,9 +275,12 @@ private fun String.onlyDigits(): String = filter { it.isDigit() }
 fun SambaScreenV33(controller: ServerController, onBack: () -> Unit) {
     val c = vpsColors()
     val s = controller.settings
-    val scope = rememberCoroutineScope()
     val state by controller.state.collectAsStateWithLifecycle()
-    val installed = state.services.any { it.id == "samba" }
+    val svc = state.services.firstOrNull { it.id == "samba" }
+    val installed = svc != null
+    val running = svc?.status == SvcStatus.RUNNING
+    val job = state.installs["samba"]
+    val busy = job?.running == true
     var selected by remember {
         mutableStateOf(
             s.getString("samba_shares", "root,sdcard")
@@ -285,7 +289,7 @@ fun SambaScreenV33(controller: ServerController, onBack: () -> Unit) {
     }
     var user by remember { mutableStateOf(s.getString("samba_user", "avps")) }
     var password by remember { mutableStateOf(controller.sambaPassword()) }
-    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
@@ -293,7 +297,10 @@ fun SambaScreenV33(controller: ServerController, onBack: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             V33BackBar("Settings", onBack)
             Spacer(Modifier.weight(1f))
-            V33Pill(if (installed) "Installed" else "Not installed", if (installed) "ok" else "idle")
+            V33Pill(
+                when { running -> "Running"; installed -> "Stopped"; else -> "Not installed" },
+                when { running -> "ok"; installed -> "warn"; else -> "idle" },
+            )
         }
         Text("Samba", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = c.text)
         Spacer(Modifier.height(16.dp))
@@ -334,21 +341,34 @@ fun SambaScreenV33(controller: ServerController, onBack: () -> Unit) {
         if (installed) {
             V33Button(if (busy) "Saving…" else "Save & Restart Samba", primary = true, modifier = Modifier.fillMaxWidth()) {
                 if (!busy) {
-                    busy = true
-                    scope.launch {
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            runCatching { controller.saveSamba(user, password, selected.toList()) }
-                        }
-                        busy = false
-                        controller.syncNow()
+                    if (password.isBlank()) {
+                        message = "Password is required."
+                    } else {
+                        message = ""
+                        controller.saveSamba(user, password, selected.toList())
                     }
                 }
             }
         } else {
-            V33Button("Install Samba", primary = true, modifier = Modifier.fillMaxWidth()) {
-                controller.installSamba()
+            V33Button(if (busy) "Installing…" else "Install Samba", primary = true, modifier = Modifier.fillMaxWidth()) {
+                if (!busy) {
+                    if (password.isBlank()) {
+                        message = "Password is required."
+                    } else {
+                        message = ""
+                        controller.installSamba(user, password, selected.toList())
+                    }
+                }
             }
-            Helper("Runs apt-get install samba inside the chroot, then you can set credentials and paths.")
+            Helper("Runs apt-get install samba inside the chroot, then writes the shares and starts smbd.")
+        }
+        if (message.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Text(message, fontSize = 12.sp, color = c.bad)
+        }
+        if (job != null) {
+            Spacer(Modifier.height(12.dp))
+            V33InstallCard(job)
         }
         Spacer(Modifier.height(32.dp))
     }
@@ -373,12 +393,12 @@ fun FileHomeScreenV33(controller: ServerController, onBack: () -> Unit) {
     val c = vpsColors()
     val ctx = LocalContext.current
     val s = controller.settings
-    val scope = rememberCoroutineScope()
     val state by controller.state.collectAsStateWithLifecycle()
     val fhSvc = state.services.firstOrNull { it.id == "filehome" }
     val installed = fhSvc != null
     val running = fhSvc?.status == com.karuhundeveloper.androidvps.core.SvcStatus.RUNNING
-    var busy by remember { mutableStateOf(false) }
+    val job = state.installs["filehome"]
+    val busy = job?.running == true
     var message by remember { mutableStateOf("") }
     var root by remember { mutableStateOf(s.getString("filehome_root", "/root")) }
     var activity by remember { mutableStateOf(s.getInt("filehome_activity", 1) == 1) }
@@ -459,15 +479,8 @@ fun FileHomeScreenV33(controller: ServerController, onBack: () -> Unit) {
                     if (password.isBlank()) {
                         message = "Password is required."
                     } else {
-                        busy = true
-                        message = "Saving settings and restarting FileHome…"
-                        scope.launch {
-                            controller.saveFileHome(root, user.trim().ifBlank { "avps" }, password, activity)
-                            kotlinx.coroutines.delay(1200)
-                            busy = false
-                            message = "Saved. Open http://127.0.0.1:${SharingManager.FILEHOME_PORT} and sign in."
-                            controller.syncNow()
-                        }
+                        message = ""
+                        controller.saveFileHome(root, user.trim().ifBlank { "avps" }, password, activity)
                     }
                 }
             }
@@ -478,17 +491,8 @@ fun FileHomeScreenV33(controller: ServerController, onBack: () -> Unit) {
                     if (password.isBlank()) {
                         message = "Username and password are required."
                     } else {
-                        busy = true
-                        message = "Downloading FileBrowser (~28 MB)…"
-                        scope.launch {
-                            val res = controller.installFileHome(root, login, password, activity)
-                            message = res.fold(
-                                { "Installed. Open http://127.0.0.1:${SharingManager.FILEHOME_PORT} and sign in." },
-                                { "Install failed: ${it.message}" },
-                            )
-                            busy = false
-                            controller.syncNow()
-                        }
+                        message = ""
+                        controller.installFileHome(root, login, password, activity)
                     }
                 }
             }
@@ -496,7 +500,11 @@ fun FileHomeScreenV33(controller: ServerController, onBack: () -> Unit) {
         }
         if (message.isNotBlank()) {
             Spacer(Modifier.height(10.dp))
-            Text(message, fontSize = 12.sp, color = c.muted)
+            Text(message, fontSize = 12.sp, color = c.bad)
+        }
+        if (job != null) {
+            Spacer(Modifier.height(12.dp))
+            V33InstallCard(job)
         }
         Spacer(Modifier.height(32.dp))
     }

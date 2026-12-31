@@ -650,11 +650,12 @@ private fun ProjectDialog(
                     ProjectField(
                         value = port,
                         onValueChange = { port = it.filter { c -> c.isDigit() }.take(5) },
-                        placeholder = "8081",
+                        placeholder = "8082",
                         keyboardType = KeyboardType.Number,
                     )
                     Text(
-                        "Ports 1024–65535. 8080, 3000, 2222, 3306 and 5432 are reserved. " +
+                        "Ports 1024–65535. Ports used by built-in services (8080, 8081, 3000, 2222, " +
+                            "3306, 5432, 8642, 20128, 4040, 25565) are reserved. " +
                             "Changing it restarts the project.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

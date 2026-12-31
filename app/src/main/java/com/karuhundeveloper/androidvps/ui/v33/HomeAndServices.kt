@@ -213,6 +213,42 @@ fun HomeScreenV33(
             }
         }
 
+        if (state.rootfsReady && !state.stackInstalled) {
+            Spacer(Modifier.height(16.dp))
+            var withMaria by remember { mutableStateOf(false) }
+            val stackJob = state.installs["stack"]
+            val stackBusy = stackJob?.running == true
+            V33Card {
+                Text("Server stack", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "nginx on :8080, PHP, Node demo on :3000. MariaDB is optional and stays on 127.0.0.1.",
+                    fontSize = 12.sp, color = c.muted,
+                )
+                Spacer(Modifier.height(10.dp))
+                V33Row("Include MariaDB", trailing = { V33Switch(withMaria) { withMaria = !withMaria } })
+                Spacer(Modifier.height(10.dp))
+                if (stackBusy) {
+                    Text("Installing packages — live log below…", fontSize = 12.5.sp, color = c.muted)
+                } else {
+                    V33Button("Install stack", primary = true, modifier = Modifier.fillMaxWidth()) {
+                        controller.installStack(withMaria)
+                    }
+                }
+                if (stackJob?.error != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(stackJob.error, fontSize = 12.sp, color = c.bad)
+                }
+                if (!stackJob?.log.isNullOrEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        stackJob.log.takeLast(4).joinToString("\n"),
+                        fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.muted,
+                    )
+                }
+            }
+        }
+
         Spacer(Modifier.height(16.dp))
         if (editTiles) {
             Row(verticalAlignment = Alignment.CenterVertically) {

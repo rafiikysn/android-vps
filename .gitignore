@@ -12,3 +12,4 @@ keystore/
 *.keystore
 keystore.properties
 *.b64
+.worktrees/
