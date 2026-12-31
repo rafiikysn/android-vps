@@ -429,14 +429,19 @@ fun HomeScreenV33(
             } else {
                 state.services.take(7).forEach { svc ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 16.dp)
+                        modifier = Modifier.fillMaxWidth().height(58.dp).padding(horizontal = 16.dp)
                             .clickable { onNavigate("services") },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         V33Dot(toneFor(svc))
                         Spacer(Modifier.width(10.dp))
-                        Text(svc.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                            color = c.text, modifier = Modifier.weight(1f))
+                        Column(Modifier.weight(1f)) {
+                            Text(svc.label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                                color = c.text, maxLines = 1)
+                            if (svc.detail.isNotBlank()) {
+                                Text(svc.detail, fontSize = 10.5.sp, color = c.muted, maxLines = 1)
+                            }
+                        }
                         Text("›", fontSize = 20.sp, color = c.muted)
                     }
                 }
@@ -535,14 +540,19 @@ fun ServicesScreenV33(state: ServerState, controller: ServerController, onOpenTe
             state.services.forEachIndexed { index, svc ->
                 if (index > 0) V33Divider()
                 Row(
-                    modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp)
+                    modifier = Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 16.dp)
                         .clickable { selected = svc },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     V33Dot(toneFor(svc))
                     Spacer(Modifier.width(10.dp))
-                    Text(svc.label, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold,
-                        color = c.text, modifier = Modifier.weight(1f))
+                    Column(Modifier.weight(1f)) {
+                        Text(svc.label, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold,
+                            color = c.text, maxLines = 1)
+                        if (svc.detail.isNotBlank()) {
+                            Text(svc.detail, fontSize = 11.sp, color = c.muted, maxLines = 1)
+                        }
+                    }
                     V33Pill(statusPillText(svc), toneFor(svc))
                     Spacer(Modifier.width(6.dp))
                     Text("›", fontSize = 20.sp, color = c.muted)

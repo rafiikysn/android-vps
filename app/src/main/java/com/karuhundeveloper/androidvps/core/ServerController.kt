@@ -721,15 +721,18 @@ class ServerController(private val ctx: Context) {
                 logActivity("Could not adopt $id: process no longer running")
                 refreshState(); return@launch
             }
+            // Detected non-standard apps are stored as det-<port> so buildDefs can show them
+            // as managed services after adoption, keeping their real command and workdir.
+            val targetId = if (id.startsWith("det-")) id else "det-" + (svc.port?.toString() ?: id)
             val cmd = proc.cmd.trim()
             val workdir = Root.exec("readlink /proc/$pid/cwd 2>/dev/null").lines.firstOrNull()?.trim()
                 ?.takeIf { it.startsWith("/") && Root.exists("$pathsRoot$it") } ?: "/root"
-            val ok = vps.writeServiceDef(id, id, cmd, workdir, svc.port)
+            val ok = vps.writeServiceDef(targetId, svc.label, cmd, workdir, svc.port)
             if (ok) {
-                Root.writeText("${paths.rootfsPath.trimEnd('/')}/etc/vps/run/$id.pid", "$pid\n")
-                vps.setEnabled(id, true)
-                logActivity("Adopted $id (pid $pid) — kept running")
-            } else logActivity("Could not write service definition for $id")
+                Root.writeText("${paths.rootfsPath.trimEnd('/')}/etc/vps/run/$targetId.pid", "$pid\n")
+                vps.setEnabled(targetId, true)
+                logActivity("Adopted ${svc.label} as $targetId (pid $pid) — kept running")
+            } else logActivity("Could not write service definition for ${svc.label}")
             refreshState()
         }
     }
@@ -1460,16 +1463,18 @@ class ServerController(private val ctx: Context) {
         // Processes started manually (terminal, adb, systemd-style) that have no service
         // definition yet: show them as Detected so they can be adopted or killed.
         val knownIds = defs.map { it.id }.toSet()
-        val detected = probe.procs.filter { p -> p.pid > 1 }
+        val managedPids = services.mapNotNull { it.pid }.toSet()
+        val detected = probe.procs.filter { p -> p.pid > 1 && p.pid !in managedPids }
             .flatMap { p -> ProcMatch.idsFor(p.cmd).map { id -> id to p } }
             .distinctBy { (id, _) -> id }
             .filter { (id, _) -> id !in knownIds }
         for ((id, proc) in detected) {
+            val port = probe.portOwners.entries.firstOrNull { it.value == proc.pid }?.key
             services += ServiceUi(
                 id = id,
-                label = id,
-                detail = "manual · ${proc.name}",
-                port = probe.portOwners.entries.firstOrNull { it.value == proc.pid }?.key,
+                label = knownDetectedLabel(id, probe, proc.pid),
+                detail = "auto-detected · ${proc.name}" + (port?.let { " · :$it" } ?: ""),
+                port = port,
                 status = SvcStatus.RUNNING,
                 pid = proc.pid,
                 origin = "detected",
@@ -1635,7 +1640,9 @@ class ServerController(private val ctx: Context) {
                 listOf("python3"), autoStart = true, endpoint = "http://127.0.0.1:8080",
             )
         }
-        // Apps adopted from generic auto-detection keep a det-<port> definition on disk.
+        // Apps adopted from auto-detection keep a det-<port> definition on disk.
+        // Pre-existing installs (e.g. a hand-installed FileBrowser) land here too, so they
+        // are managed with their real command/workdir/port instead of app defaults.
         for (id in probe.definitions.filter { it.startsWith("det-") }) {
             if (defs.any { it.id == id }) continue
             val port = id.removePrefix("det-").toIntOrNull()
@@ -2342,6 +2349,26 @@ class ServerController(private val ctx: Context) {
     }
 }
 
+/** Friendly label for a process matched by a fixed ProcMatch id (pre-existing install). */
+private fun knownDetectedLabel(id: String, probe: Probe, pid: Int): String = when (id) {
+    "nginx" -> "nginx"
+    "php" -> "PHP-FPM"
+    "node" -> "Node.js"
+    "mariadb" -> "MariaDB"
+    "postgres" -> "PostgreSQL"
+    "hermes" -> "Hermes AI"
+    "9router" -> "9Router"
+    "tunnel" -> "Cloudflare Tunnel"
+    "tailscaled" -> "Tailscale"
+    "ngrok" -> "ngrok"
+    "paper" -> "PaperMC"
+    "samba" -> "Samba"
+    "filehome" -> "FileHome"
+    "aipocket" -> "AI Pocket"
+    "supervisord" -> "Supervisor"
+    else -> detectedAppName(probe, pid, id)
+}
+
 /** Friendly name for an auto-detected app: project folder first, executable name otherwise. */
 private fun detectedAppName(probe: Probe, pid: Int?, fallback: String): String {
     val cwd = pid?.let { probe.cwdByPid[it] }.orEmpty()
@@ -2350,6 +2377,12 @@ private fun detectedAppName(probe: Probe, pid: Int?, fallback: String): String {
         it.isNotBlank() && it !in setOf("root", "tmp", "data", "debian", "home", "var", "usr")
     }
     val raw = dir ?: fallback.substringBefore('.').ifBlank { "app" }
+    val known = mapOf(
+        "filehome" to "FileHome", "filebrowser" to "FileHome", "aipocket" to "AI Pocket",
+        "9router" to "9Router", "hermes" to "Hermes AI", "tailscale" to "Tailscale",
+        "nginx" to "nginx", "caddy" to "Caddy",
+    )
+    known[raw.lowercase()]?.let { return it }
     val upper = setOf("ai", "api", "vps", "ui", "cli", "ip", "http", "https", "ssh", "dns", "db", "sql", "vpn", "mc")
     return raw.split('-', '_', ' ', '.')
         .filter { it.isNotBlank() }
