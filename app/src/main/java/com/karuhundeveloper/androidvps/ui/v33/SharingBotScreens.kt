@@ -132,6 +132,10 @@ private fun SectionLabel(text: String) {
 fun BotScreenV33(controller: ServerController, onBack: () -> Unit) {
     val c = vpsColors()
     val botRunning by TelegramBotService.running.collectAsStateWithLifecycle()
+    val state by controller.state.collectAsStateWithLifecycle()
+    val botSvc = state.services.firstOrNull { it.id == "bot" }
+    val externalBot = botSvc?.detail?.contains("Hermes gateway") == true
+    val anyBotRunning = botRunning || botSvc?.status == SvcStatus.RUNNING
     val s = controller.settings
 
     var enabled by remember { mutableStateOf(s.getInt("bot_enabled", 1) == 1) }
@@ -154,8 +158,12 @@ fun BotScreenV33(controller: ServerController, onBack: () -> Unit) {
             V33BackBar("Settings", onBack)
             Spacer(Modifier.weight(1f))
             V33Pill(
-                if (enabled && botRunning) "Service Running" else "Service Stopped",
-                if (enabled && botRunning) "ok" else "idle",
+                when {
+                    externalBot && !botRunning -> "Running via Hermes gateway"
+                    anyBotRunning -> "Service Running"
+                    else -> "Service Stopped"
+                },
+                if (anyBotRunning) "ok" else "idle",
             )
         }
         Text("Bot", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = c.text)
@@ -171,6 +179,9 @@ fun BotScreenV33(controller: ServerController, onBack: () -> Unit) {
                 mode = if (it == 0) "basic" else "hermes_ai"
             }
             Helper("Basic runs slash commands only. Hermes AI forwards free text to the agent.")
+            if (externalBot && !botRunning) {
+                Helper("A Telegram bot is already connected inside the Hermes gateway. Status is synced from there; the in-app poller will not start twice.")
+            }
         }
 
         Spacer(Modifier.height(24.dp))

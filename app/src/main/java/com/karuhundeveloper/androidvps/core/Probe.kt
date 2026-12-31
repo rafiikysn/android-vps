@@ -50,6 +50,10 @@ data class Probe(
     val paperVersion: String? = null,
     val javaVersion: String? = null,
     val aiPocketInstalled: Boolean = false,
+    /** Hermes gateway process and Telegram platform state from gateway_state.json. */
+    val hermesGatewayPid: Int? = null,
+    val hermesGatewayRunning: Boolean = false,
+    val hermesTelegramConnected: Boolean = false,
 ) {
     val hasNginx get() = "nginx" in installedBins
     val hasSsh get() = "ssh" in installedBins
@@ -163,6 +167,9 @@ class Prober(private val paths: Paths) {
         val php = mutableListOf<String>()
         val node = mutableListOf<String>()
         val go = mutableListOf<String>()
+        var gatewayPid: Int? = null
+        var gatewayRunning = false
+        var gatewayTelegram = false
         val procs = mutableListOf<RunningProc>()
         val cwdByPid = linkedMapOf<Int, String>()
         val inodePorts = mutableMapOf<Long, Int>()
@@ -179,6 +186,9 @@ class Prober(private val paths: Paths) {
                 key.startsWith("def.") -> definitions += key.removePrefix("def.")
                 key.startsWith("flag.") -> flags[key.removePrefix("flag.")] = value == "1"
                 key.startsWith("has.") -> bins += key.removePrefix("has.")
+                key == "hgateway.pid" -> gatewayPid = value.toIntOrNull()
+                key == "hgateway.running" -> gatewayRunning = value == "1"
+                key == "hgateway.telegram" -> gatewayTelegram = value == "1"
                 key == "rt.php" -> if (value.isNotEmpty()) php += value
                 key == "rt.node" -> if (value.isNotEmpty()) node += value
                 key == "rt.go" -> if (value.isNotEmpty()) go += value
@@ -241,6 +251,9 @@ class Prober(private val paths: Paths) {
             paperVersion = result.value("paper")?.ifBlank { null },
             javaVersion = result.value("java")?.ifBlank { null },
             aiPocketInstalled = result.value("aipocket") == "1",
+            hermesGatewayPid = gatewayPid,
+            hermesGatewayRunning = gatewayRunning,
+            hermesTelegramConnected = gatewayTelegram,
         )
     }
 
@@ -314,6 +327,13 @@ class Prober(private val paths: Paths) {
               v=${'$'}(head -n1 "${'$'}R/opt/hermes/.hermes_version" 2>/dev/null)
               echo "hermes=${'$'}{v:-manual}"; echo "hermesbin=${'$'}p"; break
             done
+            GATE="${'$'}R/root/.hermes/gateway_state.json"
+            if [ -f "${'$'}GATE" ]; then
+              GP=${'$'}(sed -n 's/.*"pid":[[:space:]]*\([0-9][0-9]*\).*/\1/p' "${'$'}GATE" | head -n1)
+              [ -n "${'$'}GP" ] && [ -d "/proc/${'$'}GP" ] && echo "hgateway.pid=${'$'}GP"
+              grep -Eq '"gateway_state"[[:space:]]*:[[:space:]]*"running"' "${'$'}GATE" && echo "hgateway.running=1"
+              grep -Eq '"telegram"[[:space:]]*:[[:space:]]*\{[^}]*"state"[[:space:]]*:[[:space:]]*"connected"' "${'$'}GATE" && echo "hgateway.telegram=1"
+            fi
             for f in "${'$'}R"/usr/local/bin/9router "${'$'}R"/usr/bin/9router "${'$'}R"/root/.npm-global/bin/9router "${'$'}R"/root/.nvm/versions/node/*/bin/9router; do
               { [ -x "${'$'}f" ] || [ -L "${'$'}f" ]; } || continue
               v=${'$'}(head -n1 "${'$'}R/opt/9router/.9router_version" 2>/dev/null)

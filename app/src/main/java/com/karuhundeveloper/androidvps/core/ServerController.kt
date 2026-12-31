@@ -604,12 +604,27 @@ class ServerController(private val ctx: Context) {
 
     fun startService(id: String) {
         if (id == "bot") {
+            val external = externalBotRunning()
+            if (external && !TelegramBotService.running.value) {
+                logActivity("Bot is already running via the Hermes gateway — no second poller started")
+                scope.launch { refreshState() }
+                return
+            }
             if (settings.getInt("bot_enabled", 1) != 1) {
                 logActivity("Bot is disabled")
                 return
             }
             if (bot.token.isBlank() || bot.adminChatId.isBlank()) {
-                logActivity("Bot token or admin chat ID is missing")
+                if (lastProbe.hermesVersion != null || "hermes" in lastProbe.definitions) {
+                    logActivity("Bot: no in-app credentials — starting the Hermes gateway")
+                    scope.launch {
+                        startServiceNow("hermes")
+                        delay(1_500)
+                        refreshState()
+                    }
+                } else {
+                    logActivity("Bot token or admin chat ID is missing")
+                }
                 return
             }
             TelegramBotService.start(ctx)
@@ -625,7 +640,15 @@ class ServerController(private val ctx: Context) {
     fun stopService(id: String) {
         if (id == "bot") {
             TelegramBotService.stop(ctx)
-            scope.launch { delay(600); refreshState() }
+            val external = externalBotRunning()
+            scope.launch {
+                if (external) {
+                    stopServiceNow("hermes")
+                    logActivity("Bot stopped via Hermes gateway")
+                }
+                delay(600)
+                refreshState()
+            }
             return
         }
         scope.launch {
@@ -636,8 +659,22 @@ class ServerController(private val ctx: Context) {
 
     fun restartService(id: String) {
         if (id == "bot") {
-            stopService("bot")
-            scope.launch { delay(800); startService("bot"); delay(600); refreshState() }
+            val external = externalBotRunning()
+            scope.launch {
+                if (external) {
+                    TelegramBotService.stop(ctx)
+                    stopServiceNow("hermes")
+                    delay(800)
+                    startServiceNow("hermes")
+                    logActivity("Bot restarted via Hermes gateway")
+                } else {
+                    TelegramBotService.stop(ctx)
+                    delay(800)
+                    TelegramBotService.start(ctx)
+                }
+                delay(1_200)
+                refreshState()
+            }
             return
         }
         scope.launch {
@@ -696,6 +733,10 @@ class ServerController(private val ctx: Context) {
             refreshState()
         }
     }
+
+    private fun externalBotRunning(): Boolean =
+        lastProbe.hermesGatewayRunning && lastProbe.hermesTelegramConnected &&
+            lastProbe.hermesGatewayPid != null
 
     private val pathsRoot get() = paths.rootfsPath.trimEnd('/')
 
@@ -1464,14 +1505,24 @@ class ServerController(private val ctx: Context) {
                 autoStart = false,
             )
         }
-        if (settings.getInt("bot_enabled", 1) == 1) {
+        val inAppBot = TelegramBotService.running.value
+        val externalBot = lastProbe.hermesGatewayRunning && lastProbe.hermesTelegramConnected &&
+            lastProbe.hermesGatewayPid != null
+        val appBotEnabled = settings.getInt("bot_enabled", 1) == 1
+        if (appBotEnabled || externalBot) {
             services += ServiceUi(
                 id = "bot",
                 label = "Bot",
-                detail = "Telegram · long polling · " + bot.mode,
+                detail = when {
+                    inAppBot && externalBot -> "Telegram · in-app + Hermes gateway"
+                    inAppBot -> "Telegram · long polling · " + bot.mode
+                    externalBot -> "Telegram · Hermes gateway (existing)"
+                    else -> "Telegram · long polling · " + bot.mode
+                },
                 port = null,
-                status = if (TelegramBotService.running.value) SvcStatus.RUNNING else SvcStatus.STOPPED,
-                autoStart = settings.getInt("bot_enabled", 1) == 1,
+                status = if (inAppBot || externalBot) SvcStatus.RUNNING else SvcStatus.STOPPED,
+                pid = if (externalBot) lastProbe.hermesGatewayPid else null,
+                autoStart = appBotEnabled || externalBot,
                 origin = "managed",
             )
         }
@@ -1839,7 +1890,13 @@ class ServerController(private val ctx: Context) {
             scope.launch {
                 delay(700)
                 if (bot.token.isNotBlank() && bot.adminChatId.isNotBlank()) {
-                    TelegramBotService.start(ctx)
+                    val external = lastProbe.hermesGatewayRunning && lastProbe.hermesTelegramConnected &&
+                        lastProbe.hermesGatewayPid != null
+                    if (external && !TelegramBotService.running.value) {
+                        logActivity("Bot already running via Hermes gateway — skipped duplicate poller")
+                    } else {
+                        TelegramBotService.start(ctx)
+                    }
                 } else {
                     logActivity("Bot token or admin chat ID is missing")
                 }

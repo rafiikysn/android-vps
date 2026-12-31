@@ -616,6 +616,10 @@ fun ServicesScreenV33(state: ServerState, controller: ServerController, onOpenTe
             s.pid?.let { add("pid $it") }
         }.joinToString(" · ")
         if (meta.isNotEmpty()) Text(meta, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.muted)
+        if (s.detail.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(s.detail, fontSize = 12.sp, color = c.muted)
+        }
 
         if (s.status == SvcStatus.RUNNING) {
             Spacer(Modifier.height(12.dp))
