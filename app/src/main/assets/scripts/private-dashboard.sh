@@ -9,6 +9,12 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
+if [ -f /etc/avps/private-dashboard/ui.managed ] && [ "${PRIVATE_DASHBOARD_ALLOW_OVERWRITE:-0}" != "1" ]; then
+  echo "Private Dashboard is managed by the AndroidVPS UI (/etc/avps/private-dashboard/ui.managed)." >&2
+  echo "Refusing to overwrite UI settings. Set PRIVATE_DASHBOARD_ALLOW_OVERWRITE=1 to force." >&2
+  exit 3
+fi
+
 SECRET_PATH="${SECRET_PATH:-${1:-}}"
 PUBLIC_URL="${PUBLIC_URL:-}"
 PUBLIC_PORT="${PUBLIC_PORT:-8443}"

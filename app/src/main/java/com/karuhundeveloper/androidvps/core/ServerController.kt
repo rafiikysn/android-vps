@@ -132,6 +132,7 @@ class ServerController(private val ctx: Context) {
     val terminal = TerminalSession(chroot, paths)
     val settings = Settings(ctx)
     val funnelProxy = FunnelProxyManager(ctx, paths, chroot)
+    val privateDashboard = PrivateDashboardManager(ctx, paths, chroot)
 
     private val secrets by lazy {
         val key = MasterKey.Builder(ctx)
@@ -1107,6 +1108,153 @@ class ServerController(private val ctx: Context) {
         }
     }
 
+    suspend fun privateDashboardStatus(): PrivateDashboardStatus =
+        withContext(Dispatchers.IO) { privateDashboard.status() }
+
+    suspend fun privateDashboardConfig(): PrivateDashboardConfig =
+        withContext(Dispatchers.IO) { privateDashboard.loadConfig() }
+
+    /** Keeps the FunnelProxy route on port 8088 in sync with the dashboard secret path. */
+    private suspend fun syncDashboardFunnelRoute(secretPath: String): String {
+        val probe = lastProbe
+        check(probe.hasNginx || probe.hasCaddy) {
+            "No nginx/Caddy is installed inside the chroot"
+        }
+        val useCaddy = funnelProxyUsesCaddy(probe)
+        val current = funnelProxy.routes()
+        val existing = current.firstOrNull { it.port == PrivateDashboardManager.NGINX_PORT }
+            ?: current.firstOrNull { it.id == "privategate" }
+        val conflict = current.firstOrNull {
+            it.id != existing?.id && it.path.equals(secretPath, ignoreCase = true)
+        }
+        check(conflict == null) { "Sub-path $secretPath is already used by Funnel route ${conflict?.path}" }
+        val route = FunnelRoute(
+            id = existing?.id ?: "privategate",
+            path = secretPath,
+            label = existing?.label?.takeIf { it.isNotBlank() } ?: "Private Dashboard",
+            port = PrivateDashboardManager.NGINX_PORT,
+            enabled = true,
+        )
+        val candidate = if (existing != null) {
+            current.map { if (it.id == existing.id) route else it }
+        } else {
+            current + route
+        }
+        funnelProxy.prepare(useCaddy, candidate).getOrThrow()
+        funnelProxy.commitRoutes(candidate)
+        return applyProxyRunning(useCaddy).getOrThrow()
+    }
+
+    suspend fun setPrivateDashboardEnabled(enabled: Boolean): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val res = privateDashboard.setGateEnabled(enabled).getOrThrow()
+            if (enabled) {
+                val cfg = privateDashboard.loadConfig()
+                syncDashboardFunnelRoute(cfg.secretPath)
+            }
+            _state.update { it.copy(publishRev = it.publishRev + 1) }
+            logActivity(if (enabled) "Private Dashboard gate enabled" else "Private Dashboard gate disabled")
+            scope.launch { refreshState() }
+            res
+        }
+    }
+
+    suspend fun setPrivateDashboardSecretPath(rawPath: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val newPath = privateDashboard.validateSecretPath(rawPath)
+            val cfg = privateDashboard.loadConfig()
+            val current = funnelProxy.routes()
+            val existing = current.firstOrNull { it.port == PrivateDashboardManager.NGINX_PORT }
+                ?: current.firstOrNull { it.id == "privategate" }
+            val conflict = current.firstOrNull {
+                it.id != existing?.id && it.path.equals(newPath, ignoreCase = true)
+            }
+            check(conflict == null) { "Sub-path $newPath is already used by Funnel route ${conflict?.path}" }
+            val host = privateDashboard.updateConfig(cfg.copy(secretPath = newPath)).getOrThrow()
+            val proxy = syncDashboardFunnelRoute(newPath)
+            _state.update { it.copy(publishRev = it.publishRev + 1) }
+            logActivity("Private Dashboard secret path updated to $newPath")
+            scope.launch { refreshState() }
+            "Secret path updated to $newPath · https://$host$newPath/"
+        }
+    }
+
+    suspend fun savePrivateDashboardCard(
+        cardId: String?,
+        name: String,
+        description: String,
+        subPath: String,
+        port: Int,
+    ): Result<PrivateDashboardCard> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cfg = privateDashboard.loadConfig()
+            val existing = cardId?.let { id ->
+                cfg.cards.firstOrNull { it.id == id } ?: error("Card was not found")
+            }
+            val (path, cleanDesc) = privateDashboard.validateCard(
+                cfg.cards, existing?.id, name, description, subPath, port,
+            ).getOrThrow()
+            val card = PrivateDashboardCard(
+                id = existing?.id ?: privateDashboard.newCardId(),
+                name = name.trim().take(60),
+                description = cleanDesc,
+                subPath = path,
+                port = port,
+                enabled = existing?.enabled ?: true,
+                stripPrefix = existing?.stripPrefix ?: true,
+            )
+            val candidate = if (existing != null) {
+                cfg.copy(cards = cfg.cards.map { if (it.id == existing.id) card else it })
+            } else {
+                cfg.copy(cards = cfg.cards + card)
+            }
+            privateDashboard.updateConfig(candidate).getOrThrow()
+            _state.update { it.copy(publishRev = it.publishRev + 1) }
+            logActivity("Private Dashboard card ${card.name} saved → ${card.subPath} :${card.port}")
+            scope.launch { refreshState() }
+            card
+        }
+    }
+
+    suspend fun deletePrivateDashboardCard(id: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cfg = privateDashboard.loadConfig()
+            val card = cfg.cards.firstOrNull { it.id == id } ?: error("Card was not found")
+            privateDashboard.updateConfig(cfg.copy(cards = cfg.cards.filterNot { it.id == id })).getOrThrow()
+            _state.update { it.copy(publishRev = it.publishRev + 1) }
+            logActivity("Private Dashboard card ${card.name} deleted")
+            scope.launch { refreshState() }
+            Unit
+        }
+    }
+
+    suspend fun setPrivateDashboardCardEnabled(id: String, enabled: Boolean): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val cfg = privateDashboard.loadConfig()
+                val card = cfg.cards.firstOrNull { it.id == id } ?: error("Card was not found")
+                val candidate = cfg.copy(
+                    cards = cfg.cards.map { if (it.id == id) it.copy(enabled = enabled) else it },
+                )
+                privateDashboard.updateConfig(candidate).getOrThrow()
+                _state.update { it.copy(publishRev = it.publishRev + 1) }
+                logActivity("Private Dashboard card ${card.name} ${if (enabled) "enabled" else "disabled"}")
+                scope.launch { refreshState() }
+                Unit
+            }
+        }
+
+    suspend fun setPrivateDashboardCredentials(user: String, password: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                privateDashboard.changeCredentials(user, password).getOrThrow()
+                _state.update { it.copy(publishRev = it.publishRev + 1) }
+                logActivity("Private Dashboard Tinyauth credentials updated")
+                scope.launch { refreshState() }
+                Unit
+            }
+        }
+
     /** Listening localhost ports inside the chroot for the Add Sub-Route auto-detect list. */
     suspend fun detectListeningPorts(): List<DetectedPort> = withContext(Dispatchers.IO) {
         val probe = runCatching { prober.probe() }.getOrDefault(lastProbe)
@@ -1285,7 +1433,7 @@ class ServerController(private val ctx: Context) {
         val signature = buildString {
             append(probe.osName).append('|')
             append(probe.phpVersions).append(probe.nodeVersions).append('|')
-            append(probe.hasNginx).append(probe.hasSsh).append(probe.hasMariaDb)
+            append(probe.hasNginx).append(probe.hasTinyauth).append(probe.hasSsh).append(probe.hasMariaDb)
             append(probe.hasCaddy).append(probe.hasCron).append(probe.hasSupervisor)
             append(probe.hasAppDemo).append(probe.hasPostgres).append('|')
             append(probe.hermesVersion).append(probe.nineRouterVersion).append('|')
@@ -1327,6 +1475,12 @@ class ServerController(private val ctx: Context) {
             )
         } else if (probe.hasNginx) {
             define("nginx", "nginx", "/usr/sbin/nginx -g 'daemon off;'", "/", 8088, true)
+        }
+        if (probe.hasTinyauth) {
+            define(
+                "tinyauth", "Tinyauth", "/usr/local/bin/tinyauth-start",
+                "/var/lib/tinyauth", PrivateDashboardManager.TINYAUTH_PORT, true,
+            )
         }
         if (probe.hasNginx || probe.hasCaddy) {
             val proxyCaddy = funnelProxyUsesCaddy(probe)
@@ -1804,6 +1958,12 @@ class ServerController(private val ctx: Context) {
             defs += ServiceDef("caddy", "Caddy", "Web server · port 8088", 8088, listOf("caddy"))
         } else if (probe.hasNginx) {
             defs += ServiceDef("nginx", "nginx", "Web server · port 8088", 8088, listOf("nginx"), autoStart = true)
+        }
+        if (probe.hasTinyauth) {
+            defs += ServiceDef(
+                "tinyauth", "Tinyauth", "Auth gate · port 3000",
+                PrivateDashboardManager.TINYAUTH_PORT, listOf("tinyauth"), autoStart = true,
+            )
         }
         if (probe.hasNginx || probe.hasCaddy) {
             val proxyCaddy = funnelProxyUsesCaddy(probe)

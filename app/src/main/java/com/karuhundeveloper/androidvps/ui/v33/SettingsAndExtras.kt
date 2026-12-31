@@ -51,6 +51,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.karuhundeveloper.androidvps.core.PhantomKiller
 import com.karuhundeveloper.androidvps.core.DetectedPort
 import com.karuhundeveloper.androidvps.core.FunnelRoute
+import com.karuhundeveloper.androidvps.core.PrivateDashboardCard
+import com.karuhundeveloper.androidvps.core.PrivateDashboardConfig
+import com.karuhundeveloper.androidvps.core.TailscaleManager
 import com.karuhundeveloper.androidvps.core.Updater
 import com.karuhundeveloper.androidvps.core.PaperManager
 import com.karuhundeveloper.androidvps.core.ServerController
@@ -668,12 +671,21 @@ private fun FunnelSectionV33(controller: ServerController, rootGranted: Boolean)
     var editingRoute by remember { mutableStateOf<FunnelRoute?>(null) }
     var showEditPort by remember { mutableStateOf(false) }
     var portDraft by remember { mutableStateOf("") }
+    var dashCfg by remember { mutableStateOf<PrivateDashboardConfig?>(null) }
+    var showSecretPath by remember { mutableStateOf(false) }
+    var showCreds by remember { mutableStateOf(false) }
+    var showCardEditor by remember { mutableStateOf(false) }
+    var editingCard by remember { mutableStateOf<PrivateDashboardCard?>(null) }
+    var cardBusy by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(tick, rootGranted, state.publishRev) {
         if (!rootGranted) {
             funnel = com.karuhundeveloper.androidvps.core.TailscaleManager.FunnelStatus()
             routes = controller.funnelProxy.routes()
             mainPort = controller.funnelProxy.mainPort()
+            dashCfg = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { controller.privateDashboardConfig() }.getOrNull()
+            }
             return@LaunchedEffect
         }
         while (true) {
@@ -685,12 +697,19 @@ private fun FunnelSectionV33(controller: ServerController, rootGranted: Boolean)
                             error = it.message ?: it.javaClass.simpleName,
                         )
                     }
-                Triple(st, fs, controller.funnelProxy.routes() to controller.funnelProxy.mainPort())
+                FunnelPoll(
+                    status = st,
+                    funnel = fs,
+                    routes = controller.funnelProxy.routes(),
+                    mainPort = controller.funnelProxy.mainPort(),
+                    dash = runCatching { controller.privateDashboardConfig() }.getOrNull(),
+                )
             }
-            if (res.first != null) status = res.first
-            funnel = res.second
-            routes = res.third.first
-            mainPort = res.third.second
+            if (res.status != null) status = res.status
+            funnel = res.funnel
+            routes = res.routes
+            mainPort = res.mainPort
+            if (res.dash != null) dashCfg = res.dash
             kotlinx.coroutines.delay(5_000)
         }
     }
@@ -704,6 +723,13 @@ private fun FunnelSectionV33(controller: ServerController, rootGranted: Boolean)
     val mainUrl = if (host != null) "https://$host/" else "https://<domain-tailscale>/"
     val privateBase = if (host != null) "https://$host:8443" else "https://<domain-tailscale>:8443"
     val mainTarget = mainEntry?.targetPort ?: mainPort
+    val dash = dashCfg
+    val tySvc = state.services.firstOrNull { it.id == "tinyauth" }
+    val ngSvc = state.services.firstOrNull { it.id == "nginx" }
+    val gateOn = dash?.enabled == true &&
+        tySvc?.status == SvcStatus.RUNNING && ngSvc?.status == SvcStatus.RUNNING
+    val dashSecret = dash?.secretPath ?: "/home"
+    val dashUrl = if (host != null) "https://$host:8443$dashSecret/" else "https://<domain-tailscale>:8443$dashSecret/"
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         V33SectionTitle("Tailscale Funnel")
@@ -901,6 +927,181 @@ private fun FunnelSectionV33(controller: ServerController, rootGranted: Boolean)
                 }
             }
         }
+    }
+
+    Spacer(Modifier.height(14.dp))
+
+    // ---------- Card 3: Private Dashboard (One-Gate, 8088) ----------
+    V33Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Private Dashboard (One-Gate)", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.text)
+                Spacer(Modifier.height(4.dp))
+                Text(dashUrl, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = c.accent2, maxLines = 1)
+            }
+            V33Pill(if (gateOn) "On" else "Off", if (gateOn) "ok" else "idle")
+            Spacer(Modifier.width(6.dp))
+            V33Chip("Copy", selected = true) {
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(dashUrl))
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "tinyauth 127.0.0.1:3000 · nginx 127.0.0.1:8088 · $dashSecret",
+            fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, color = c.muted,
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            V33Chip("Secret path", selected = true) {
+                if (busyAction == null) showSecretPath = true
+            }
+            V33Chip("Credentials", selected = true) {
+                if (busyAction == null) showCreds = true
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "APPS ON DASHBOARD",
+                fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = c.muted,
+                letterSpacing = 0.8.sp, modifier = Modifier.weight(1f),
+            )
+            V33Chip("+ Add App", selected = true) {
+                if (busyAction == null && cardBusy == null) {
+                    editingCard = null
+                    showCardEditor = true
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        val cards = dash?.cards.orEmpty()
+        if (dash == null) {
+            Text("Loading dashboard settings…", fontSize = 11.5.sp, color = c.muted)
+        } else if (cards.isEmpty()) {
+            Text(
+                "No app cards yet. Tap + Add App to publish a local service inside the gate.",
+                fontSize = 11.5.sp, lineHeight = 16.sp, color = c.muted,
+            )
+        } else {
+            cards.forEachIndexed { index, card ->
+                if (index > 0) V33Divider()
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clickable(enabled = busyAction == null && cardBusy == null) {
+                            editingCard = card
+                            showCardEditor = true
+                        }
+                        .padding(vertical = 8.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                card.name,
+                                fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                color = if (card.enabled) c.text else c.muted, maxLines = 1,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                "${card.subPath}/ -> 127.0.0.1:${card.port}",
+                                fontSize = 11.5.sp, fontFamily = FontFamily.Monospace,
+                                color = c.muted, maxLines = 1,
+                            )
+                        }
+                        if (cardBusy == "card:${card.id}") {
+                            Text("…", fontSize = 14.sp, color = c.muted)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        V33Switch(card.enabled) {
+                            if (busyAction == null && cardBusy == null) {
+                                val next = !card.enabled
+                                cardBusy = "card:${card.id}"
+                                scope.launch {
+                                    val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        controller.setPrivateDashboardCardEnabled(card.id, next)
+                                    }
+                                    cardBusy = null
+                                    if (res.isFailure) {
+                                        result = FunnelDialog(
+                                            false, "Could not update card",
+                                            res.exceptionOrNull()?.message ?: "Unknown error",
+                                        )
+                                    }
+                                    tick++
+                                }
+                            }
+                        }
+                    }
+                    if (card.description.isNotBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            card.description,
+                            fontSize = 11.5.sp, lineHeight = 15.sp, color = c.muted, maxLines = 2,
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        V33Button(
+            text = when {
+                busyAction == "gate" -> if (gateOn) "Turning off…" else "Turning on…"
+                gateOn -> "Turn off gate"
+                else -> "Turn on gate"
+            },
+            primary = !gateOn,
+            danger = gateOn,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (busyAction == null) {
+                val turnOn = !gateOn
+                busyAction = "gate"
+                scope.launch {
+                    val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        controller.setPrivateDashboardEnabled(turnOn)
+                    }
+                    busyAction = null
+                    result = res.fold(
+                        { FunnelDialog(true, if (turnOn) "Private Dashboard is on" else "Private Dashboard is off", it) },
+                        { FunnelDialog(false, "Private Dashboard failed", it.message ?: "Unknown error") },
+                    )
+                    tick++
+                }
+            }
+        }
+    }
+
+    if (showSecretPath) {
+        PrivateDashboardSecretModal(
+            initialPath = dashSecret,
+            host = host,
+            controller = controller,
+            scope = scope,
+            onDismiss = { showSecretPath = false },
+            onResult = { result = it },
+            onChanged = { tick++ },
+        )
+    }
+    if (showCreds) {
+        PrivateDashboardCredsModal(
+            initialUser = dash?.username ?: "root",
+            controller = controller,
+            scope = scope,
+            onDismiss = { showCreds = false },
+            onResult = { result = it },
+            onChanged = { tick++ },
+        )
+    }
+    if (showCardEditor) {
+        PrivateDashboardCardModal(
+            initial = editingCard,
+            secretPath = dashSecret,
+            host = host,
+            controller = controller,
+            scope = scope,
+            onDismiss = { showCardEditor = false },
+            onResult = { result = it },
+            onChanged = { tick++ },
+        )
     }
 
     // Edit main target port sheet
@@ -1223,7 +1424,336 @@ private fun AddSubRouteSheet(
     }
 }
 
+private data class FunnelPoll(
+    val status: TailscaleManager.Status?,
+    val funnel: TailscaleManager.FunnelStatus?,
+    val routes: List<FunnelRoute>,
+    val mainPort: Int,
+    val dash: PrivateDashboardConfig?,
+)
+
 private data class FunnelDialog(val ok: Boolean, val title: String, val message: String)
+
+@Composable
+private fun PrivateDashboardSecretModal(
+    initialPath: String,
+    host: String?,
+    controller: ServerController,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onDismiss: () -> Unit,
+    onResult: (FunnelDialog) -> Unit,
+    onChanged: () -> Unit,
+) {
+    val c = vpsColors()
+    var path by remember(initialPath) { mutableStateOf(initialPath) }
+    var busy by remember { mutableStateOf(false) }
+    val domain = host ?: "<domain-tailscale>"
+    val normalized = path.trim().let { raw ->
+        val p = if (raw.startsWith("/")) raw else "/$raw"
+        p.trimEnd('/').ifBlank { "/home" }
+    }
+    val preview = "https://$domain:8443$normalized/"
+    FunnelModal(true, { if (!busy) onDismiss() }) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+            Text("Gateway secret path", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.text)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Hidden path in front of the dashboard. FunnelProxy on 8443 and NGINX 8088 are updated together.",
+                fontSize = 12.sp, lineHeight = 16.sp, color = c.muted,
+            )
+            Spacer(Modifier.height(12.dp))
+            V33Field(
+                path,
+                { v -> if (!busy) path = v.filter { it.isLetterOrDigit() || it in "/._~-" }.take(80) },
+                "/home",
+                mono = true,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text("Public URL: $preview", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.muted, maxLines = 2)
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) {
+                    V33Button("Cancel", primary = false) { if (!busy) onDismiss() }
+                }
+                Box(Modifier.weight(1f)) {
+                    V33Button(if (busy) "Saving…" else "Save path", primary = true) {
+                        if (!busy) {
+                            busy = true
+                            scope.launch {
+                                val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    controller.setPrivateDashboardSecretPath(path)
+                                }
+                                busy = false
+                                res.fold(
+                                    {
+                                        onChanged()
+                                        onDismiss()
+                                        onResult(FunnelDialog(true, "Secret path updated", it))
+                                    },
+                                    { onResult(FunnelDialog(false, "Could not update path", it.message ?: "Unknown error")) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun PrivateDashboardCredsModal(
+    initialUser: String,
+    controller: ServerController,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onDismiss: () -> Unit,
+    onResult: (FunnelDialog) -> Unit,
+    onChanged: () -> Unit,
+) {
+    val c = vpsColors()
+    var user by remember(initialUser) { mutableStateOf(initialUser) }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    FunnelModal(true, { if (!busy) onDismiss() }) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+            Text("Tinyauth credentials", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.text)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Saved as a bcrypt hash in Tinyauth. The password itself is never stored in the dashboard config.",
+                fontSize = 12.sp, lineHeight = 16.sp, color = c.muted,
+            )
+            Spacer(Modifier.height(12.dp))
+            V33Field(user, { v -> if (!busy) user = v.take(64) }, "Username", mono = true)
+            Spacer(Modifier.height(8.dp))
+            V33Field(
+                password,
+                { v -> if (!busy) password = v.take(128) },
+                "New password",
+                mono = true,
+                password = true,
+            )
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) {
+                    V33Button("Cancel", primary = false) { if (!busy) onDismiss() }
+                }
+                Box(Modifier.weight(1f)) {
+                    V33Button(if (busy) "Saving…" else "Save login", primary = true) {
+                        if (!busy) {
+                            if (password.length < 4) {
+                                onResult(FunnelDialog(false, "Password too short", "Use at least 4 characters."))
+                            } else {
+                                busy = true
+                                scope.launch {
+                                    val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        controller.setPrivateDashboardCredentials(user, password)
+                                    }
+                                    busy = false
+                                    res.fold(
+                                        {
+                                            onChanged()
+                                            onDismiss()
+                                            onResult(FunnelDialog(true, "Credentials updated", "Tinyauth hash regenerated and service restarted."))
+                                        },
+                                        { onResult(FunnelDialog(false, "Could not update credentials", it.message ?: "Unknown error")) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun PrivateDashboardCardModal(
+    initial: PrivateDashboardCard?,
+    secretPath: String,
+    host: String?,
+    controller: ServerController,
+    scope: kotlinx.coroutines.CoroutineScope,
+    onDismiss: () -> Unit,
+    onResult: (FunnelDialog) -> Unit,
+    onChanged: () -> Unit,
+) {
+    val c = vpsColors()
+    var name by remember(initial?.id) { mutableStateOf(initial?.name ?: "") }
+    var description by remember(initial?.id) { mutableStateOf(initial?.description ?: "") }
+    var subPath by remember(initial?.id) { mutableStateOf(initial?.subPath ?: "") }
+    var manualPort by remember(initial?.id) { mutableStateOf(initial?.port?.toString() ?: "") }
+    var selected by remember(initial?.id) { mutableStateOf<DetectedPort?>(null) }
+    var detected by remember { mutableStateOf<List<DetectedPort>>(emptyList()) }
+    var scanning by remember { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(initial?.id) {
+        scanning = true
+        val all = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { controller.detectListeningPorts() }.getOrDefault(emptyList())
+        }
+        detected = all.filter { it.port !in setOf(3000, 8088, 8888) }
+        if (initial != null) selected = detected.firstOrNull { it.port == initial.port }
+        scanning = false
+    }
+    val domain = host ?: "<domain-tailscale>"
+    val pathPreview = subPath.trim().let {
+        when {
+            it.isEmpty() -> "/<sub_path>"
+            it.startsWith("/") -> it
+            else -> "/$it"
+        }
+    }
+    val previewUrl = "https://$domain:8443$secretPath$pathPreview/"
+    FunnelModal(true, { if (!busy) onDismiss() }) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+            Text(
+                if (initial == null) "Add Dashboard App" else "Edit Dashboard App",
+                fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.text,
+            )
+            Text("Private Dashboard · protected by Tinyauth", fontSize = 12.sp, color = c.muted)
+            Spacer(Modifier.height(12.dp))
+            Text("DETECTED LOCALHOST SERVICES", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = c.muted)
+            Spacer(Modifier.height(6.dp))
+            if (scanning) {
+                Text("Scanning 127.0.0.1 ports…", fontSize = 12.sp, color = c.muted)
+            } else if (detected.isEmpty()) {
+                Text("No extra listening services found — enter a port manually below.", fontSize = 12.sp, color = c.muted)
+            } else {
+                for (item in detected) {
+                    val isSelected = selected?.port == item.port
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isSelected) c.accentSoft else c.surface2)
+                            .border(1.dp, if (isSelected) c.accentLine else c.line, RoundedCornerShape(14.dp))
+                            .clickable(enabled = !busy) {
+                                selected = item
+                                manualPort = ""
+                                if (name.isBlank()) name = item.name
+                                if (subPath.isBlank()) {
+                                    subPath = "/" + item.name.lowercase()
+                                        .replace(Regex("[^a-z0-9]+"), "-")
+                                        .trim('-').ifBlank { "app" }
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.size(18.dp).clip(CircleShape)
+                                .border(1.5.dp, if (isSelected) c.accent else c.muted, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (isSelected) Box(Modifier.size(10.dp).clip(CircleShape).background(c.accent))
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(item.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1)
+                            Text("127.0.0.1:${item.port}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.muted)
+                        }
+                        V33Pill("Active", "ok")
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            V33Field(name, { v -> if (!busy) name = v.take(60) }, "App name", mono = false)
+            Spacer(Modifier.height(8.dp))
+            V33Field(description, { v -> if (!busy) description = v.take(160) }, "Short description")
+            Spacer(Modifier.height(8.dp))
+            V33Field(
+                subPath,
+                { v -> if (!busy) subPath = v.filter { it.isLetterOrDigit() || it in "/._~-" }.take(80) },
+                "/app",
+                mono = true,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text("Preview: $previewUrl", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.muted, maxLines = 2)
+            Spacer(Modifier.height(8.dp))
+            V33Field(
+                manualPort,
+                { v ->
+                    if (!busy) {
+                        val digits = v.filter { it.isDigit() }.take(5)
+                        manualPort = digits
+                        if (digits.isNotBlank()) selected = null
+                    }
+                },
+                "Local port on 127.0.0.1 (e.g. 8085)",
+                mono = true,
+                numeric = true,
+            )
+            if (initial != null) {
+                Spacer(Modifier.height(12.dp))
+                V33Button(if (busy) "Working…" else "Delete app", primary = false, danger = true, modifier = Modifier.fillMaxWidth()) {
+                    if (!busy) {
+                        busy = true
+                        scope.launch {
+                            val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                controller.deletePrivateDashboardCard(initial.id)
+                            }
+                            busy = false
+                            res.fold(
+                                {
+                                    onChanged()
+                                    onDismiss()
+                                    onResult(FunnelDialog(true, "App deleted", "${initial.name} was removed from the dashboard."))
+                                },
+                                { onResult(FunnelDialog(false, "Could not delete app", it.message ?: "Unknown error")) },
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) {
+                    V33Button("Cancel", primary = false) { if (!busy) onDismiss() }
+                }
+                Box(Modifier.weight(1f)) {
+                    V33Button(if (busy) "Saving…" else "Save App", primary = true) {
+                        if (!busy) {
+                            val port = selected?.port ?: manualPort.toIntOrNull()
+                            if (port == null) {
+                                onResult(
+                                    FunnelDialog(
+                                        false, "Missing local port",
+                                        "Pick a detected service or enter a local port manually.",
+                                    ),
+                                )
+                            } else {
+                                busy = true
+                                scope.launch {
+                                    val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        controller.savePrivateDashboardCard(initial?.id, name, description, subPath, port)
+                                    }
+                                    busy = false
+                                    res.fold(
+                                        { card ->
+                                            onChanged()
+                                            onDismiss()
+                                            onResult(
+                                                FunnelDialog(
+                                                    true,
+                                                    if (initial == null) "App added" else "App updated",
+                                                    "${card.name}: ${secretPath}${card.subPath}/ -> 127.0.0.1:${card.port}",
+                                                ),
+                                            )
+                                        },
+                                        { onResult(FunnelDialog(false, "Could not save app", it.message ?: "Unknown error")) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
 
 /** Bottom-sheet modal rendered in its own viewport window (not inside a scrolling page). */
 @Composable

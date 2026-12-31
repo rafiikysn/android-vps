@@ -56,6 +56,7 @@ data class Probe(
     val hermesTelegramConnected: Boolean = false,
 ) {
     val hasNginx get() = "nginx" in installedBins
+    val hasTinyauth get() = "tinyauth" in installedBins
     val hasSsh get() = "ssh" in installedBins
     val hasMariaDb get() = "mariadb" in installedBins
     val hasCaddy get() = "caddy" in installedBins
@@ -105,6 +106,7 @@ object KnownPorts {
         "caddy" to 8088,
         "aipocket" to 8080,
         "node" to 3000,
+        "tinyauth" to 3000,
         "mariadb" to 3306,
         "postgres" to 5432,
         "ssh" to 2222,
@@ -141,6 +143,7 @@ object ProcMatch {
         // nginx moves its own -c config path out of the visible ps title on some Android
         // toolboxes; the dedicated Funnel proxy is the only nginx started with nginx.conf -g.
         "funnelproxy" to Regex("nginx\\.conf\\s+-g\\s+daemon off|funnel-proxy/(nginx\\.conf|caddyfile)"),
+        "tinyauth" to Regex("(^|/)tinyauth(-start)?(\\s|$)"),
     )
 
     fun idsFor(cmd: String): Set<String> {
@@ -303,6 +306,7 @@ class Prober(private val paths: Paths) {
               done < "${'$'}V/services.conf"
             fi
             [ -x "${'$'}R/usr/sbin/nginx" ] && echo "has.nginx=1"
+            [ -x "${'$'}R/usr/local/bin/tinyauth" ] && echo "has.tinyauth=1"
             [ -x "${'$'}R/usr/sbin/sshd" ] && echo "has.ssh=1"
             [ -x "${'$'}R/usr/sbin/mariadbd" ] && echo "has.mariadb=1"
             [ -x "${'$'}R/usr/local/bin/caddy" ] && echo "has.caddy=1"
