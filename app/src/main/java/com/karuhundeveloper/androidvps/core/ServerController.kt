@@ -44,6 +44,10 @@ data class ServiceUi(
     val health: Boolean = false,
     val healthOk: Boolean? = null,
     val published: List<String> = emptyList(),
+    /** True when the service is bound to 0.0.0.0 (reachable from the LAN). */
+    val lanAccess: Boolean = false,
+    /** True when this service has a per-service LAN toggle (loopback-capable app). */
+    val lanToggleable: Boolean = false,
 )
 
 data class ProcessUi(
@@ -174,6 +178,29 @@ class ServerController(private val ctx: Context) {
     private val watchdogFails = mutableMapOf<String, Int>()
     private val healthMisses = mutableMapOf<String, Int>()
     private var lastHealthTick = 0L
+
+    // Only loopback-capable apps with a known bind switch are toggleable. Gate/auth/proxy
+    // and database services intentionally stay pinned to 127.0.0.1.
+    private val lanToggleableIds = setOf("aipocket", "filehome", "node")
+    private val lanLockedIds = setOf(
+        "nginx", "caddy", "tinyauth", FunnelProxyManager.SERVICE_ID, "mariadb", "postgres",
+    )
+
+    private fun lanToggleable(id: String): Boolean =
+        id in lanToggleableIds && id !in lanLockedIds
+
+    private fun lanAccessFor(id: String, port: Int?): Boolean =
+        if (lanToggleable(id)) settings.serviceLanAccess(id)
+        else port != null && port in lastProbe.lanPorts
+
+    /** The demo server may bind 3000 (fresh installs) or 3010 (older trees); use what it owns. */
+    private fun demoNodePort(probe: Probe): Int {
+        val pid = probe.procs.firstOrNull { it.cmd.contains("/root/app/server.js") }?.pid
+        if (pid != null) {
+            probe.portOwners.entries.firstOrNull { it.value == pid }?.key?.let { return it }
+        }
+        return 3000
+    }
 
     @Volatile
     var lastProbe: Probe = Probe()
@@ -589,6 +616,11 @@ class ServerController(private val ctx: Context) {
             startAll()
             delay(2_000)
         }
+        if (id == "filehome") {
+            withContext(Dispatchers.IO) {
+                sharing.ensureFileHomeListen(settings.serviceLanAccess("filehome"))
+            }
+        }
         val result = chroot.run(listOf("/bin/bash", "/etc/vps/ctl.sh", "start", id)) { line ->
             if (line.isNotBlank()) logActivity("$id: ${line.take(140)}")
         }
@@ -773,6 +805,49 @@ class ServerController(private val ctx: Context) {
             if (it.id == id) it.copy(health = on, healthOk = if (on) null else it.healthOk) else it
         }) }
         logActivity("${if (on) "Health check on" else "Health check off"} for $id")
+    }
+
+    fun setLanAccessDefault(enabled: Boolean) {
+        if (enabled == settings.lanAccessDefault) return
+        settings.lanAccessDefault = enabled
+        logActivity("New services default to ${if (enabled) "LAN" else "localhost"}")
+    }
+
+    /**
+     * Switches one supported service between loopback-only and LAN access. The service
+     * definition (and FileHome's config) is rewritten before a restart so a crash cannot
+     * leave a stale bind address behind.
+     */
+    fun setServiceLanAccess(id: String, enabled: Boolean) {
+        if (!lanToggleable(id)) {
+            logActivity("LAN access is locked for $id")
+            return
+        }
+        if (enabled == settings.serviceLanAccess(id)) return
+        settings.setServiceLanAccess(id, enabled)
+        val label = _state.value.services.firstOrNull { it.id == id }?.label ?: id
+        _state.update { st -> st.copy(services = st.services.map {
+            if (it.id == id) it.copy(lanAccess = enabled) else it
+        }) }
+        logActivity("$label: LAN access ${if (enabled) "on" else "off"}")
+        scope.launch {
+            if (id == "filehome") {
+                withContext(Dispatchers.IO) {
+                    sharing.ensureFileHomeListen(enabled).onFailure {
+                        logActivity("FileHome listen update failed: ${it.message}")
+                    }
+                }
+            }
+            ensureServiceDefs()
+            reconcile()
+            if (_state.value.running) {
+                stopServiceNow(id)
+                delay(300)
+                val ok = startServiceNow(id)
+                if (!ok) logActivity("$id did not restart after LAN change")
+            }
+            refreshState()
+        }
     }
 
     /**
@@ -1431,6 +1506,9 @@ class ServerController(private val ctx: Context) {
     private fun ensureServiceDefs() {
         if (!rootfs.installed) return
         val probe = lastProbe
+        if (sharing.fileHomeInstalled()) settings.ensureServiceLanAccess("filehome")
+        if (probe.aiPocketInstalled) settings.ensureServiceLanAccess("aipocket")
+        if (probe.hasAppDemo) settings.ensureServiceLanAccess("node")
         val signature = buildString {
             append(probe.osName).append('|')
             append(probe.phpVersions).append(probe.nodeVersions).append('|')
@@ -1445,7 +1523,11 @@ class ServerController(private val ctx: Context) {
             append(token().isNotBlank()).append(schedules.cronInstalled)
             append(schedules.jobs.value.count { it.enabled }).append('|')
             append(sharing.sambaInstalled()).append(sharing.fileHomeInstalled())
-            append(settings.getString("samba_shares", "root,sdcard")).append(settings.getString("filehome_root", "/root")).append('|')
+            append(settings.getString("samba_shares", "root,sdcard"))
+            append(settings.getString("filehome_root", "/root"))
+            append(settings.serviceLanAccess("aipocket"))
+            append(settings.serviceLanAccess("filehome"))
+            append(settings.serviceLanAccess("node")).append('|')
 
             for (project in projects.state.value) {
                 append(project.id).append(project.enabled).append(project.port)
@@ -1496,7 +1578,11 @@ class ServerController(private val ctx: Context) {
         }
         if (probe.hasAppDemo) {
             val node = if (probe.hasUsrLocalNode) "/usr/local/bin/node" else "/usr/bin/node"
-            define("node", "Node.js", "$node /root/app/server.js", "/root/app", 3000, true)
+            val host = if (settings.serviceLanAccess("node")) "0.0.0.0" else "127.0.0.1"
+            define(
+                "node", "Node.js", "$node /root/app/server.js", "/root/app",
+                demoNodePort(probe), true, env = mapOf("HOST" to host),
+            )
         }
         if (probe.hasMariaDb) {
             define(
@@ -1576,13 +1662,18 @@ class ServerController(private val ctx: Context) {
             define("samba", "Samba", sharing.sambaCommand(), "/", SharingManager.SAMBA_PORT, true)
         }
         if (sharing.fileHomeInstalled()) {
+            val lan = settings.serviceLanAccess("filehome")
+            sharing.ensureFileHomeListen(lan).onFailure {
+                logActivity("FileHome listen update failed: ${it.message}")
+            }
             define("filehome", "FileHome", sharing.fileHomeCommand(), "/", SharingManager.FILEHOME_PORT, true)
         }
         if (probe.aiPocketInstalled) {
+            val host = if (settings.serviceLanAccess("aipocket")) "0.0.0.0" else "127.0.0.1"
             define(
                 "aipocket", "AI Pocket",
                 "python3 dev-server.py 8080", "/root/ai-pocket", 8080, true,
-                env = mapOf("AIPOCKET_HOST" to "127.0.0.1", "AIPOCKET_NO_RELOAD" to "1"),
+                env = mapOf("AIPOCKET_HOST" to host, "AIPOCKET_NO_RELOAD" to "1"),
             )
         }
         if (probe.paperVersion != null) {
@@ -1850,6 +1941,8 @@ class ServerController(private val ctx: Context) {
                 health = settings.serviceHealth(def.id),
                 healthOk = previous?.healthOk,
                 published = previous?.published.orEmpty(),
+                lanAccess = lanAccessFor(def.id, def.port),
+                lanToggleable = lanToggleable(def.id),
             )
         }.toMutableList()
 
@@ -1985,7 +2078,12 @@ class ServerController(private val ctx: Context) {
             )
         }
         if (probe.hasAppDemo) {
-            defs += ServiceDef("node", "Node.js", "Demo app · port 3000", 3000, listOf("node"), autoStart = true)
+            val port = demoNodePort(probe)
+            defs += ServiceDef(
+                "node", "Node.js", "Demo app · port $port", port,
+                listOf("node"), autoStart = true,
+                endpoint = "http://127.0.0.1:$port",
+            )
         }
         if (probe.hasMariaDb) {
             defs += ServiceDef("mariadb", "MariaDB", "SQL · port 3306", 3306, listOf("mariadbd"))
@@ -2093,6 +2191,8 @@ class ServerController(private val ctx: Context) {
                     detail = def.detail,
                     port = def.port,
                     status = if (running) SvcStatus.RUNNING else SvcStatus.STOPPED,
+                    lanAccess = lanAccessFor(def.id, def.port),
+                    lanToggleable = lanToggleable(def.id),
                 ) ?: ServiceUi(
                     id = def.id,
                     label = def.label,
@@ -2100,6 +2200,8 @@ class ServerController(private val ctx: Context) {
                     port = def.port,
                     autoStart = lastProbe.isEnabled(def.id) || def.autoStart,
                     endpoint = def.endpoint,
+                    lanAccess = lanAccessFor(def.id, def.port),
+                    lanToggleable = lanToggleable(def.id),
                 )
             })
         }
@@ -2238,7 +2340,9 @@ class ServerController(private val ctx: Context) {
         startSharingJob("filehome", "FileHome", "Installing FileHome (FileBrowser Quantum)…", "Installed and started. Open http://127.0.0.1:${SharingManager.FILEHOME_PORT} and sign in.") { step ->
             if (!ensureReady()) return@startSharingJob Result.failure(IllegalStateException("Root is not ready"))
             step("Preparing shared folder $root…")
-            var res = sharing.installFileHome(root, user, password, activityLog) { line -> step(line) }
+            settings.ensureServiceLanAccess("filehome")
+            val lanAccess = settings.serviceLanAccess("filehome")
+            var res = sharing.installFileHome(root, user, password, activityLog, lanAccess) { line -> step(line) }
             if (res.isSuccess) {
                 settings.putString("filehome_root", root)
                 settings.putInt("filehome_activity", if (activityLog) 1 else 0)
@@ -2260,7 +2364,10 @@ class ServerController(private val ctx: Context) {
             val pw = password.trim().ifBlank { fileHomePassword() }
             if (pw.isBlank()) return@startSharingJob Result.failure(IllegalStateException("FileHome password is required"))
             step("Writing config.yaml…")
-            val res = sharing.configureFileHome(root, cleanUser, pw, activityLog)
+            settings.ensureServiceLanAccess("filehome")
+            val res = sharing.configureFileHome(
+                root, cleanUser, pw, activityLog, settings.serviceLanAccess("filehome"),
+            )
             if (res.isFailure) return@startSharingJob res
             settings.putString("filehome_root", root)
             settings.putInt("filehome_activity", if (activityLog) 1 else 0)

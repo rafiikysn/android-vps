@@ -44,6 +44,8 @@ data class Probe(
     val cwdByPid: Map<Int, String> = emptyMap(),
     /** listening port -> owning pid, resolved from /proc/net/tcp{,6} + /proc/<pid>/fd. */
     val portOwners: Map<Int, Int> = emptyMap(),
+    /** Ports with at least one listener on a non-loopback address (0.0.0.0, LAN IP, ::). */
+    val lanPorts: Set<Int> = emptySet(),
     val tailscaleVersion: String? = null,
     val tailscaledBin: String? = null,
     val ngrokVersion: String? = null,
@@ -186,6 +188,7 @@ class Prober(private val paths: Paths) {
         val cwdByPid = linkedMapOf<Int, String>()
         val inodePorts = mutableMapOf<Long, Int>()
         val inodeOwner = mutableMapOf<Long, Int>()
+        val lanPorts = mutableSetOf<Int>()
 
         for (line in result.lines) {
             val key = line.substringBefore('=', "")
@@ -216,6 +219,9 @@ class Prober(private val paths: Paths) {
                     val port = key.removePrefix("listen.").toIntOrNull()
                     val inode = value.toLongOrNull()
                     if (port != null && inode != null) inodePorts[inode] = port
+                }
+                key.startsWith("lan.") -> {
+                    if (value == "1") key.removePrefix("lan.").toIntOrNull()?.let { lanPorts += it }
                 }
                 key.startsWith("sock.") -> {
                     val inode = key.removePrefix("sock.").toLongOrNull()
@@ -257,6 +263,7 @@ class Prober(private val paths: Paths) {
             procs = procs,
             cwdByPid = cwdByPid,
             portOwners = portOwners,
+            lanPorts = lanPorts,
             tailscaleVersion = result.value("tailscale")?.ifBlank { null },
             tailscaledBin = result.value("tailscaledbin")?.ifBlank { null },
             ngrokVersion = result.value("ngrok")?.ifBlank { null },
@@ -386,8 +393,15 @@ class Prober(private val paths: Paths) {
               [ -r "${'$'}f" ] || continue
               tail -n +2 "${'$'}f" | while read -r sl loc rem st q tr rt uid to inode rest; do
                 [ "${'$'}st" = "0A" ] || continue
+                addr=${'$'}{loc%:*}
                 p=${'$'}((16#${'$'}{loc##*:}))
                 echo "listen.${'$'}p=${'$'}inode"
+                case "${'$'}f" in
+                  */tcp) [ "${'$'}addr" != "0100007F" ] && echo "lan.${'$'}p=1" ;;
+                  */tcp6) [ "${'$'}addr" != "00000000000000000000000001000000" ] &&
+                          [ "${'$'}addr" != "0000000000000000FFFF00000100007F" ] &&
+                          echo "lan.${'$'}p=1" ;;
+                esac
               done
             done
             # socket inode -> pid and cwd, only for the processes we matched above

@@ -197,6 +197,25 @@ fun SettingsScreenV33(controller: ServerController, onBack: () -> Unit, onOpen: 
                 V33Pill(controller.settings.webServer, "idle")
             }
             V33Divider()
+            var lanDefault by remember { mutableStateOf(controller.settings.lanAccessDefault) }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("LAN access for new services", fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold, color = c.text)
+                    Spacer(Modifier.height(2.dp))
+                    Text("Existing services keep their own toggle · default loopback",
+                        fontSize = 11.5.sp, color = c.muted)
+                }
+                V33Switch(lanDefault) {
+                    val next = !lanDefault
+                    controller.setLanAccessDefault(next)
+                    lanDefault = next
+                }
+            }
+            V33Divider()
             AccessRow("Runtimes & databases") { onOpen("runtimes") }
             V33Divider()
             AccessRow("Bot") { onOpen("bot") }

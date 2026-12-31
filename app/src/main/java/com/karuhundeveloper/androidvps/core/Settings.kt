@@ -67,6 +67,11 @@ class Settings(ctx: Context) {
         get() = prefs.getBoolean("mcp_allow_shell", false)
         set(value) = prefs.edit().putBoolean("mcp_allow_shell", value).also { changed() }.apply()
 
+    /** Default bind mode for services seen for the first time. Existing services keep their own toggle. */
+    var lanAccessDefault: Boolean
+        get() = prefs.getBoolean("lan_access_default", false)
+        set(value) = prefs.edit().putBoolean("lan_access_default", value).also { changed() }.apply()
+
     // ---- appearance ------------------------------------------------------------------
     var themeMode: String
         get() = prefs.getString("theme_mode", "auto") ?: "auto"
@@ -102,6 +107,25 @@ class Settings(ctx: Context) {
     fun serviceHealth(id: String): Boolean = prefs.getBoolean("svc.$id.health", false)
     fun setServiceHealth(id: String, on: Boolean) =
         prefs.edit().putBoolean("svc.$id.health", on).also { changed() }.apply()
+
+    // ---- per-service network binding ------------------------------------------------
+    fun hasServiceLanAccess(id: String): Boolean = prefs.contains("svc.$id.lan_access")
+
+    fun serviceLanAccess(id: String): Boolean = prefs.getBoolean("svc.$id.lan_access", false)
+
+    /**
+     * Persists the current default only when the service is first seen, so flipping the
+     * global default later affects new services without silently changing existing ones.
+     */
+    fun ensureServiceLanAccess(id: String): Boolean {
+        if (!prefs.contains("svc.$id.lan_access")) {
+            prefs.edit().putBoolean("svc.$id.lan_access", lanAccessDefault).apply()
+        }
+        return serviceLanAccess(id)
+    }
+
+    fun setServiceLanAccess(id: String, on: Boolean) =
+        prefs.edit().putBoolean("svc.$id.lan_access", on).also { changed() }.apply()
 
     // ---- papermc ---------------------------------------------------------------------
     var paperVersion: String

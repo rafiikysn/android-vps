@@ -149,6 +149,7 @@ class SharingManager(private val ctx: Context, private val paths: Paths) {
         user: String,
         password: String,
         activityLog: Boolean,
+        lanAccess: Boolean = false,
         progress: (String) -> Unit = {},
     ): Result<Unit> =
         runCatching {
@@ -173,11 +174,17 @@ class SharingManager(private val ctx: Context, private val paths: Paths) {
             tmp.delete()
             if (!Root.chmod(inner(FILEHOME_BIN), "755")) error("Could not chmod filebrowser")
             progress("Writing config.yaml…")
-            configureFileHome(rootPath, user, password, activityLog).getOrThrow()
+            configureFileHome(rootPath, user, password, activityLog, lanAccess).getOrThrow()
             progress("FileHome binary and config ready")
         }
 
-    fun configureFileHome(rootPath: String, user: String, password: String, activityLog: Boolean): Result<Unit> =
+    fun configureFileHome(
+        rootPath: String,
+        user: String,
+        password: String,
+        activityLog: Boolean,
+        lanAccess: Boolean = false,
+    ): Result<Unit> =
         runCatching {
             fun yamlQuote(v: String): String =
                 "\"" + v.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
@@ -187,6 +194,7 @@ class SharingManager(private val ctx: Context, private val paths: Paths) {
             val conf = buildString {
                 appendLine("http:")
                 appendLine("  port: $FILEHOME_PORT")
+                appendLine("  listen: \"${if (lanAccess) "0.0.0.0" else "127.0.0.1"}\"")
                 appendLine("  baseURL: /")
                 appendLine("server:")
                 appendLine("  logging:")
@@ -218,6 +226,33 @@ class SharingManager(private val ctx: Context, private val paths: Paths) {
     fun fileHomeInstalled(): Boolean = Root.exists(inner(FILEHOME_BIN))
 
     fun fileHomeCommand(): String = "$FILEHOME_BIN --config $FILEHOME_CONF"
+
+    /**
+     * Updates only `http.listen` in an existing config.yaml so the dashboard's baseURL and
+     * credentials survive a LAN toggle. Returns success when there is no config yet.
+     */
+    fun ensureFileHomeListen(lanAccess: Boolean): Result<Unit> = runCatching {
+        val path = inner(FILEHOME_CONF)
+        val text = Root.readText(path) ?: return@runCatching
+        val lines = text.lines().toMutableList()
+        val httpIdx = lines.indexOfFirst { it.trimEnd() == "http:" }
+        if (httpIdx < 0) error("FileHome config has no http section")
+        val wanted = "  listen: \"${if (lanAccess) "0.0.0.0" else "127.0.0.1"}\""
+        var end = httpIdx + 1
+        while (end < lines.size && (lines[end].isBlank() || lines[end].first().isWhitespace())) end++
+        val listenIdx = (httpIdx + 1 until end).firstOrNull {
+            lines[it].trimStart().startsWith("listen:")
+        }
+        if (listenIdx != null) {
+            if (lines[listenIdx] == wanted) return@runCatching
+            lines[listenIdx] = wanted
+        } else {
+            lines.add(httpIdx + 1, wanted)
+        }
+        if (!Root.writeText(path, lines.joinToString("\n"), "600")) {
+            error("Could not update $FILEHOME_CONF")
+        }
+    }
 
     /** Last lines of the FileHome activity log; the Telegram bot forwards access alerts from here. */
     fun activityLines(maxLines: Int = 30): List<String> =

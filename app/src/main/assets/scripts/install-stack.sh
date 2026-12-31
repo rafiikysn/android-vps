@@ -123,6 +123,7 @@ mkdir -p /root/app
 cat > /root/app/server.js <<'EOF'
 const http = require('http');
 const port = Number(process.env.PORT || 3000);
+const host = process.env.HOST || '127.0.0.1';
 const started = Date.now();
 http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -131,7 +132,7 @@ http.createServer((req, res) => {
     runtime: 'node ' + process.version,
     uptime: Math.round((Date.now() - started) / 1000)
   }, null, 2));
-}).listen(port, '0.0.0.0', () => console.log('node listening on ' + port));
+}).listen(port, host, () => console.log('node listening on ' + host + ':' + port));
 EOF
 
 apt-get clean

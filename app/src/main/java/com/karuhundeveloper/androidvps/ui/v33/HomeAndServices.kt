@@ -553,6 +553,12 @@ fun ServicesScreenV33(state: ServerState, controller: ServerController, onOpenTe
                             Text(svc.detail, fontSize = 11.sp, color = c.muted, maxLines = 1)
                         }
                     }
+                    if (svc.lanAccess && svc.port != null &&
+                        (svc.status == SvcStatus.RUNNING || !svc.lanToggleable)
+                    ) {
+                        V33Pill("LAN", "warn")
+                        Spacer(Modifier.width(4.dp))
+                    }
                     V33Pill(statusPillText(svc), toneFor(svc))
                     Spacer(Modifier.width(6.dp))
                     Text("›", fontSize = 20.sp, color = c.muted)
@@ -691,6 +697,35 @@ fun ServicesScreenV33(state: ServerState, controller: ServerController, onOpenTe
                         V33Switch(s.health) { controller.setServiceHealth(s.id, !s.health) }
                     }
                 })
+            if (s.lanToggleable && s.port != null) {
+                V33Divider()
+                val lanUrl = state.localIp?.let { "http://$it:${s.port}" }
+                V33Row(
+                    "LAN access",
+                    if (s.lanAccess) {
+                        (lanUrl ?: "Port ${s.port} on this device's LAN IP") +
+                            " · bypasses the gate login"
+                    } else {
+                        "Localhost only · 127.0.0.1:${s.port}"
+                    },
+                    monoSubtitle = true,
+                    trailing = {
+                        V33Switch(s.lanAccess) {
+                            controller.setServiceLanAccess(s.id, !s.lanAccess)
+                        }
+                    },
+                )
+                if (s.lanAccess && lanUrl != null) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        V33Chip("Copy LAN URL", Icons.Outlined.ContentCopy) {
+                            clipboardTop.setText(AnnotatedString(lanUrl))
+                        }
+                    }
+                }
+            }
         }
 
         Spacer(Modifier.height(8.dp))
