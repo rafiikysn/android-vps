@@ -1185,6 +1185,7 @@ class ServerController(private val ctx: Context) {
         description: String,
         subPath: String,
         port: Int,
+        stripPrefix: Boolean = true,
     ): Result<PrivateDashboardCard> = withContext(Dispatchers.IO) {
         runCatching {
             val cfg = privateDashboard.loadConfig()
@@ -1201,7 +1202,7 @@ class ServerController(private val ctx: Context) {
                 subPath = path,
                 port = port,
                 enabled = existing?.enabled ?: true,
-                stripPrefix = existing?.stripPrefix ?: true,
+                stripPrefix = stripPrefix,
             )
             val candidate = if (existing != null) {
                 cfg.copy(cards = cfg.cards.map { if (it.id == existing.id) card else it })

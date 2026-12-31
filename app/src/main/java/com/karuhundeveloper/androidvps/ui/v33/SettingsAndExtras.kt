@@ -1586,6 +1586,7 @@ private fun PrivateDashboardCardModal(
     var subPath by remember(initial?.id) { mutableStateOf(initial?.subPath ?: "") }
     var manualPort by remember(initial?.id) { mutableStateOf(initial?.port?.toString() ?: "") }
     var selected by remember(initial?.id) { mutableStateOf<DetectedPort?>(null) }
+    var stripPrefix by remember(initial?.id) { mutableStateOf(initial?.stripPrefix ?: true) }
     var detected by remember { mutableStateOf<List<DetectedPort>>(emptyList()) }
     var scanning by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
@@ -1672,6 +1673,26 @@ private fun PrivateDashboardCardModal(
                 }
             }
             Spacer(Modifier.height(12.dp))
+            Text("APP PATH MODE", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = c.muted)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                V33Chip("Strip sub-path", selected = stripPrefix) {
+                    if (!busy) stripPrefix = true
+                }
+                V33Chip("Keep sub-path", selected = !stripPrefix) {
+                    if (!busy) stripPrefix = false
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                if (stripPrefix) {
+                    "Default for apps served at /. The app sub-path is removed before proxying."
+                } else {
+                    "Use when the app Base URL is this sub-path (e.g. FileBrowser /files/). The path is forwarded as-is."
+                },
+                fontSize = 11.sp, lineHeight = 15.sp, color = c.muted,
+            )
+            Spacer(Modifier.height(12.dp))
             V33Field(
                 manualPort,
                 { v ->
@@ -1727,7 +1748,9 @@ private fun PrivateDashboardCardModal(
                                 busy = true
                                 scope.launch {
                                     val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                        controller.savePrivateDashboardCard(initial?.id, name, description, subPath, port)
+                                        controller.savePrivateDashboardCard(
+                                            initial?.id, name, description, subPath, port, stripPrefix,
+                                        )
                                     }
                                     busy = false
                                     res.fold(

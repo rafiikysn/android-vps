@@ -431,7 +431,7 @@ server {
     # ---- Protected apps ------------------------------------------------------------
     location = /files {
         include snippets/tinyauth-protect.conf;
-        return 308 ./files/;
+        return 308 $avps_prefix/files/;
     }
     location ^~ /files/ {
         include snippets/tinyauth-protect.conf;
@@ -442,7 +442,6 @@ server {
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $avps_proto;
         proxy_set_header X-Forwarded-Host $http_host;
-        proxy_set_header X-Forwarded-Prefix "";
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
         proxy_set_header Remote-User $ty_user;
@@ -450,11 +449,27 @@ server {
         proxy_send_timeout 3600s;
         proxy_read_timeout 3600s;
         proxy_request_buffering off;
-        proxy_buffering off;
+        proxy_set_header Accept-Encoding "";
+        gunzip on;
+        proxy_set_header X-Forwarded-Prefix "__PREFIX__/files";
+        # Keep FileBrowser URLs/assets inside the hidden gate prefix.
+        proxy_redirect ~^/(?!__PREFIX__/files/)(.*)$ "__PREFIX__/$1";
+        proxy_redirect ~^https?://[^/]+/(?!__PREFIX__/files/)(.*)$ "__PREFIX__/$1";
+        proxy_redirect ~^https?://[^/]+(__PREFIX__/files/.*)$ $1;
+        sub_filter_once off;
+        sub_filter_types text/css application/manifest+json image/svg+xml;
+        sub_filter "\"/files/" "\"__PREFIX__/files/";
+        sub_filter "'/files/" "'__PREFIX__/files/";
+        sub_filter "`/files/" "`__PREFIX__/files/";
+        sub_filter "(/files/" "(__PREFIX__/files/";
+        sub_filter "=/files/" "=__PREFIX__/files/";
+        sub_filter "\"/files\"" "\"__PREFIX__/files\"";
+        sub_filter "'/files'" "'__PREFIX__/files'";
+        sub_filter "`/files`" "`__PREFIX__/files`";
     }
     location = /app2 {
         include snippets/tinyauth-protect.conf;
-        return 308 ./app2/;
+        return 308 $avps_prefix/app2/;
     }
     location ^~ /app2/ {
         include snippets/tinyauth-protect.conf;
@@ -465,11 +480,15 @@ server {
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $avps_proto;
         proxy_set_header X-Forwarded-Host $http_host;
-        proxy_set_header X-Forwarded-Prefix "";
         proxy_set_header Remote-User $ty_user;
         proxy_connect_timeout 60s;
         proxy_send_timeout 3600s;
         proxy_read_timeout 3600s;
+        proxy_set_header Accept-Encoding "";
+        gunzip on;
+        proxy_set_header X-Forwarded-Prefix "__PREFIX__/app2";
+        proxy_redirect ~^/(?!__PREFIX__/app2/)(.*)$ "__PREFIX__/app2/$1";
+        proxy_redirect ~^https?://[^/]+/(?!__PREFIX__/app2/)(.*)$ "__PREFIX__/app2/$1";
     }
 
     # ---- Tinyauth internal UI/API (no auth_request on these) ----------------------

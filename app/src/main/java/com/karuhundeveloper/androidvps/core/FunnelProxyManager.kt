@@ -186,6 +186,12 @@ class FunnelProxyManager(
         appendLine("    default_type text/plain;")
         appendLine("    access_log off;")
         appendLine("    client_max_body_size 512m;")
+        appendLine("    gzip on;")
+        appendLine("    gzip_vary on;")
+        appendLine("    gzip_proxied any;")
+        appendLine("    gzip_min_length 1024;")
+        appendLine("    gzip_comp_level 5;")
+        appendLine("    gzip_types text/css text/javascript application/javascript application/json application/manifest+json image/svg+xml text/plain text/xml application/xml;")
         appendLine("    map \$http_upgrade \$connection_upgrade { default upgrade; '' close; }")
         appendLine("    server {")
         appendLine("        listen 127.0.0.1:$PROXY_PORT;")
@@ -201,6 +207,7 @@ class FunnelProxyManager(
                 appendLine("            proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;")
                 appendLine("            proxy_set_header X-Forwarded-Proto https;")
                 appendLine("            proxy_set_header X-Forwarded-Prefix $prefix;")
+                appendLine("            proxy_set_header Accept-Encoding \"\";")
                 appendLine("            proxy_set_header Upgrade \$http_upgrade;")
                 appendLine("            proxy_set_header Connection \$connection_upgrade;")
                 appendLine("            proxy_read_timeout 3600s;")
@@ -228,6 +235,7 @@ class FunnelProxyManager(
         for (r in list.filter { it.enabled }) {
             appendLine("        redir ${r.path} ${r.path}/ 308")
             appendLine("        handle_path ${r.path}/* {")
+            appendLine("            header_up Accept-Encoding \"\"")
             appendLine("            reverse_proxy 127.0.0.1:${r.port}")
             appendLine("        }")
         }

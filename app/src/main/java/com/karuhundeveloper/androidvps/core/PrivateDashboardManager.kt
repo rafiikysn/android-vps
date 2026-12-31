@@ -675,6 +675,98 @@ $empty$cardsHtml  </main>
 """.trimIndent() + "\n"
     }
 
+    private fun nginxQuote(value: String): String =
+        "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+    private fun pcreEscape(value: String): String = buildString {
+        for (ch in value) {
+            if (ch in charArrayOf('\\', '.', '^', '$', '|', '?', '*', '+', '(', ')', '[', ']', '{', '}')) append('\\')
+            append(ch)
+        }
+    }
+
+    /**
+     * Makes a proxied app work below the hidden gate prefix (`/<secret><subPath>/`).
+     *
+     * Apps configured with their own sub-path (for example FileBrowser's baseURL `/files/`)
+     * emit absolute URLs rooted at that sub-path. Apps mounted at `/` emit URLs rooted at the
+     * origin. Both need the gate prefix prepended in HTML, CSS, JS and redirects; doing this
+     * per card in NGINX keeps the fix generic for every card added later.
+     */
+    private fun appendCardProxyRewrites(
+        out: StringBuilder,
+        card: PrivateDashboardCard,
+        path: String,
+        prefix: String,
+    ) {
+        val mount = prefix + path
+        val mountRe = pcreEscape(mount)
+        // Root-relative redirect target: root apps get the full mount prepended, while
+        // base-URL apps already include their sub-path, so only the gate prefix is added.
+        val redirectBase = if (card.stripPrefix) mount else prefix
+        val redirectTo = nginxQuote(redirectBase + "/${'$'}1")
+
+        out.appendLine("        proxy_set_header Accept-Encoding \"\";")
+        out.appendLine("        gunzip on;")
+        out.appendLine("        proxy_set_header X-Forwarded-Prefix ${nginxQuote(mount)};")
+        out.appendLine("        # Keep every app URL, asset and redirect inside the hidden gate prefix.")
+        out.appendLine("        proxy_redirect ~^/(?!${mountRe}/)(.*)${'$'} $redirectTo;")
+        out.appendLine("        proxy_redirect ~^https?://[^/]+/(?!${mountRe}/)(.*)${'$'} $redirectTo;")
+        out.appendLine("        proxy_redirect ~^https?://[^/]+(${mountRe}/.*)${'$'} ${'$'}1;")
+        out.appendLine("        sub_filter_once off;")
+        if (card.stripPrefix) {
+            out.appendLine(
+                "        sub_filter_types text/css text/javascript application/javascript " +
+                    "application/manifest+json image/svg+xml;",
+            )
+        } else {
+            // Base-URL apps (FileBrowser) generate their JS URLs from the HTML config,
+            // so rewrite HTML/CSS but leave JS/JSON payloads untouched.
+            out.appendLine(
+                "        sub_filter_types text/css application/manifest+json image/svg+xml;",
+            )
+        }
+
+        val pairs = LinkedHashMap<String, String>()
+        if (!card.stripPrefix) {
+            // The app is configured with Base URL = card sub-path (FileBrowser: /files/).
+            for (quote in listOf("\"", "'", "`", "(", "=")) {
+                pairs["$quote$path/"] = "$quote$mount/"
+            }
+            for (quote in listOf("\"", "'", "`")) {
+                pairs["$quote$path$quote"] = "$quote$mount$quote"
+            }
+        } else {
+            // The app expects to live at /. Rewrite common root-relative asset/API roots.
+            val roots = listOf(
+                "api/", "public/", "assets/", "static/", "build/", "dist/", "js/", "css/",
+                "img/", "images/", "fonts/", "media/", "uploads/", "content/", "resources/",
+                "files/", "download/", "thumbnail", "auth/", "oauth/", "login", "logout",
+                "register", "signin", "signup", "socket.io", "ws/", "graphql", "favicon",
+                "manifest", "robots.txt", "service-worker", "workbox-",
+            )
+            for (root in roots) {
+                for (quote in listOf("\"", "'", "`")) {
+                    pairs["$quote/$root"] = "$quote$mount/$root"
+                }
+                pairs["url(/$root"] = "url($mount/$root)"
+                val bare = root.trimEnd('/')
+                if (bare != root) {
+                    for (quote in listOf("\"", "'", "`")) {
+                        pairs["$quote/$bare$quote"] = "$quote$mount/$bare$quote"
+                    }
+                }
+            }
+            for (attr in listOf("href", "src", "action", "poster")) {
+                pairs["$attr=\"/\""] = "$attr=\"$mount/\""
+                pairs["$attr='/'" ] = "$attr='$mount/'"
+            }
+        }
+        for ((from, to) in pairs) {
+            out.appendLine("        sub_filter ${nginxQuote(from)} ${nginxQuote(to)};")
+        }
+    }
+
     private fun generateNginx(cfg: PrivateDashboardConfig, publicHost: String): String {
         val prefix = cfg.secretPath
         val apps = buildString {
@@ -699,7 +791,6 @@ $empty$cardsHtml  </main>
                 appendLine("        proxy_set_header X-Forwarded-For ${'$'}remote_addr;")
                 appendLine("        proxy_set_header X-Forwarded-Proto ${'$'}avps_proto;")
                 appendLine("        proxy_set_header X-Forwarded-Host ${'$'}http_host;")
-                appendLine("        proxy_set_header X-Forwarded-Prefix \"\";")
                 appendLine("        proxy_set_header Upgrade ${'$'}http_upgrade;")
                 appendLine("        proxy_set_header Connection ${'$'}connection_upgrade;")
                 appendLine("        proxy_set_header Remote-User ${'$'}ty_user;")
@@ -707,7 +798,7 @@ $empty$cardsHtml  </main>
                 appendLine("        proxy_send_timeout 3600s;")
                 appendLine("        proxy_read_timeout 3600s;")
                 appendLine("        proxy_request_buffering off;")
-                appendLine("        proxy_buffering off;")
+                appendCardProxyRewrites(this, card, path, prefix)
                 appendLine("    }")
             }
         }
