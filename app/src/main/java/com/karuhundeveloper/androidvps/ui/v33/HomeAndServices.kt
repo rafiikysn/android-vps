@@ -517,7 +517,6 @@ fun ServicesScreenV33(state: ServerState, controller: ServerController, onOpenTe
     val c = vpsColors()
     var selected by remember { mutableStateOf<ServiceUi?>(null) }
     var showPublish by remember { mutableStateOf(false) }
-    var showInfo by remember { mutableStateOf<String?>(null) }
     var showProcess by remember { mutableStateOf<ProcessUi?>(null) }
     var showLogs by remember { mutableStateOf(false) }
     var logText by remember { mutableStateOf("") }
@@ -690,26 +689,11 @@ fun ServicesScreenV33(state: ServerState, controller: ServerController, onOpenTe
                 trailing = { V33Switch(s.watchdog) { controller.setServiceWatchdog(s.id, !s.watchdog) } })
             V33Divider()
             V33Row("Health check",
-                trailing = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        V33InfoDot { showInfo = "health" }
-                        Spacer(Modifier.width(8.dp))
-                        V33Switch(s.health) { controller.setServiceHealth(s.id, !s.health) }
-                    }
-                })
+                trailing = { V33Switch(s.health) { controller.setServiceHealth(s.id, !s.health) } })
             if (s.lanToggleable && s.port != null) {
                 V33Divider()
                 val lanUrl = state.localIp?.let { "http://$it:${s.port}" }
-                V33Row(
-                    "LAN access",
-                    if (s.lanAccess) {
-                        (lanUrl ?: "Port ${s.port} on this device's LAN IP") +
-                            if (s.id == "nginx") " · serves the gate directly"
-                            else " · bypasses the gate login"
-                    } else {
-                        "Localhost only · 127.0.0.1:${s.port}"
-                    },
-                    monoSubtitle = true,
+                V33Row("LAN access",
                     trailing = {
                         V33Switch(s.lanAccess) {
                             controller.setServiceLanAccess(s.id, !s.lanAccess)
@@ -726,14 +710,6 @@ fun ServicesScreenV33(state: ServerState, controller: ServerController, onOpenTe
                         }
                     }
                 }
-            } else if (s.port != null) {
-                V33Divider()
-                V33Row(
-                    "Network access",
-                    if (s.lanAccess) "LAN · port ${s.port} · fixed"
-                    else "Loopback only · 127.0.0.1:${s.port} · fixed",
-                    monoSubtitle = true,
-                )
             }
         }
 
@@ -907,14 +883,6 @@ fun ServicesScreenV33(state: ServerState, controller: ServerController, onOpenTe
             titleContentColor = c.text,
             textContentColor = c.muted,
         )
-    }
-
-    V33Sheet(showInfo != null, { showInfo = null }) {
-        Text("Health check", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.text)
-        Spacer(Modifier.height(8.dp))
-        Text("Probes the service automatically: HTTP 200–399 on its port, TCP connect if the port is not HTTP, or process alive when it has no port. Marked unhealthy after 3 misses.",
-            fontSize = 13.sp, color = c.muted)
-        Spacer(Modifier.height(20.dp))
     }
 }
 
