@@ -1,6 +1,6 @@
 # Modification guide
 
-Paths below are relative to `app/src/main/java/com/karuhundeveloper/androidvps/`.
+Paths below are relative to `app/src/main/java/com/vps/android/`.
 
 ## Where things live
 

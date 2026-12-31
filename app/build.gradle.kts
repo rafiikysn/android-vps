@@ -27,11 +27,11 @@ val hasReleaseSigning =
         releaseKeyAlias != null && releaseKeyPassword != null
 
 android {
-    namespace = "com.karuhundeveloper.androidvps"
+    namespace = "com.vps.android"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.karuhundeveloper.androidvps"
+        applicationId = "com.vps.android"
         minSdk = 29
         targetSdk = 36
         versionCode = 21

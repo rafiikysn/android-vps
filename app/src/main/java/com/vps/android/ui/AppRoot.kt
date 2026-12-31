@@ -1,0 +1,223 @@
+package com.vps.android.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontFamily
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vps.android.core.ServerController
+import com.vps.android.ui.screens.HomeScreen
+import com.vps.android.ui.screens.ProjectTerminalScreen
+import com.vps.android.ui.screens.ProjectsScreen
+import com.vps.android.ui.screens.ServicesScreen
+import com.vps.android.ui.screens.SettingsScreen
+import com.vps.android.ui.screens.TerminalScreen
+import com.vps.android.ui.screens.TunnelScreen
+import com.vps.android.ui.theme.Accent
+import com.vps.android.ui.theme.AccentInk
+import com.vps.android.ui.theme.Ink
+import com.vps.android.ui.theme.Line
+import com.vps.android.ui.theme.SurfaceRaised
+import com.vps.android.ui.theme.TextPrimary
+import com.vps.android.ui.theme.TextSecondary
+
+private data class Tab(val label: String, val icon: ImageVector)
+
+private val tabs = listOf(
+    Tab("Home", Icons.Outlined.Home),
+    Tab("Services", Icons.Outlined.Dns),
+    Tab("Projects", Icons.Outlined.Folder),
+    Tab("Terminal", Icons.Outlined.Terminal),
+    Tab("Tunnel", Icons.Outlined.Cloud),
+    Tab("Settings", Icons.Outlined.Settings),
+)
+
+@Composable
+fun AppRoot(controller: ServerController) {
+    val state by controller.state.collectAsStateWithLifecycle()
+    val projects by controller.projects.state.collectAsStateWithLifecycle()
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var projectTerminalId by rememberSaveable { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val terminalProject = projectTerminalId?.let { id -> projects.firstOrNull { it.id == id } }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        bottomBar = {
+            if (!imeVisible && terminalProject == null) {
+                Column {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    NavigationBar(
+                        modifier = Modifier.navigationBarsPadding(),
+                        containerColor = MaterialTheme.colorScheme.background,
+                        tonalElevation = 0.dp,
+                    ) {
+                        tabs.forEachIndexed { index, item ->
+                            NavigationBarItem(
+                                selected = tab == index,
+                                onClick = { tab = index },
+                                icon = { Icon(item.icon, contentDescription = item.label) },
+                                label = {
+                                    Text(item.label, style = MaterialTheme.typography.labelSmall)
+                                },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primary,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding).statusBarsPadding()) {
+            if (terminalProject != null) {
+                ProjectTerminalScreen(
+                    controller = controller,
+                    project = terminalProject,
+                    onClose = { projectTerminalId = null },
+                )
+            } else {
+                when (tab) {
+                    0 -> HomeScreen(
+                        state = state,
+                        controller = controller,
+                        onServices = { tab = 1 },
+                        onTunnel = { tab = 4 },
+                    )
+                    1 -> ServicesScreen(state, controller)
+                    2 -> ProjectsScreen(state, controller, onTerminal = { projectTerminalId = it.id })
+                    3 -> TerminalScreen(controller)
+                    4 -> TunnelScreen(state, controller)
+                    else -> SettingsScreen(state, controller)
+                }
+            }
+        }
+    }
+
+    // Adoption dialog: an existing tree (Termux proot-distro, chroot-distro, an older build)
+    // is offered in place. Nothing is downloaded or moved when it is adopted.
+    val candidates = state.candidates
+    if (candidates.isNotEmpty()) {
+        var selected by remember(candidates) { mutableStateOf(candidates.first()) }
+        AlertDialog(
+            onDismissRequest = { controller.dismissAdoption() },
+            title = { Text("Existing Linux found") },
+            text = {
+                Column {
+                    Text(
+                        "AndroidVPS found a root filesystem. It will be used where it is — " +
+                            "no download, no copy.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    candidates.forEach { path ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp)
+                                .clickable { selected = path },
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = selected == path, onClick = { selected = path })
+                            Text(
+                                path,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { controller.adopt(selected) }) {
+                    Text("Use this", color = MaterialTheme.colorScheme.primary)
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        controller.dismissAdoption()
+                        controller.installRootfs()
+                    }) {
+                        Text("Download new", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = { controller.dismissAdoption() }) {
+                        Text("Later", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            },
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
