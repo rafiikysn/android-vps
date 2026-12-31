@@ -125,7 +125,9 @@ object KnownPorts {
 /** Maps a cmdline to the service ids it can belong to. Used for manual-start detection. */
 object ProcMatch {
     private val patterns: List<Pair<String, Regex>> = listOf(
-        "nginx" to Regex("(^|/)nginx(\\s|$)|nginx: (master|worker)"),
+        // Match only the master (and binary) so the FunnelProxy worker, whose title is the
+        // same generic "nginx: worker process", is never mistaken for the port 8088 service.
+        "nginx" to Regex("(^|/)nginx(\\s|$)|nginx: master"),
         "php" to Regex("php-fpm"),
         "node" to Regex("server\\.js"),
         "mariadb" to Regex("mariadbd|mysqld"),

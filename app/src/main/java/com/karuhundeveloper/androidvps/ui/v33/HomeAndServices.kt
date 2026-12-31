@@ -704,7 +704,8 @@ fun ServicesScreenV33(state: ServerState, controller: ServerController, onOpenTe
                     "LAN access",
                     if (s.lanAccess) {
                         (lanUrl ?: "Port ${s.port} on this device's LAN IP") +
-                            " · bypasses the gate login"
+                            if (s.id == "nginx") " · serves the gate directly"
+                            else " · bypasses the gate login"
                     } else {
                         "Localhost only · 127.0.0.1:${s.port}"
                     },

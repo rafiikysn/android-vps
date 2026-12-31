@@ -136,7 +136,7 @@ class ServerController(private val ctx: Context) {
     val terminal = TerminalSession(chroot, paths)
     val settings = Settings(ctx)
     val funnelProxy = FunnelProxyManager(ctx, paths, chroot)
-    val privateDashboard = PrivateDashboardManager(ctx, paths, chroot)
+    val privateDashboard = PrivateDashboardManager(ctx, paths, chroot, settings)
 
     private val secrets by lazy {
         val key = MasterKey.Builder(ctx)
@@ -179,11 +179,11 @@ class ServerController(private val ctx: Context) {
     private val healthMisses = mutableMapOf<String, Int>()
     private var lastHealthTick = 0L
 
-    // Only loopback-capable apps with a known bind switch are toggleable. Gate/auth/proxy
-    // and database services intentionally stay pinned to 127.0.0.1.
-    private val lanToggleableIds = setOf("aipocket", "filehome", "node")
+    // Only services with a known bind switch are toggleable. Auth/proxy plumbing and
+    // databases stay pinned to 127.0.0.1; nginx is toggleable but still enforces Tinyauth.
+    private val lanToggleableIds = setOf("aipocket", "filehome", "node", "nginx")
     private val lanLockedIds = setOf(
-        "nginx", "caddy", "tinyauth", FunnelProxyManager.SERVICE_ID, "mariadb", "postgres",
+        "caddy", "tinyauth", FunnelProxyManager.SERVICE_ID, "mariadb", "postgres",
     )
 
     private fun lanToggleable(id: String): Boolean =
@@ -831,6 +831,21 @@ class ServerController(private val ctx: Context) {
         }) }
         logActivity("$label: LAN access ${if (enabled) "on" else "off"}")
         scope.launch {
+            if (id == "nginx") {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching {
+                        privateDashboard.updateConfig(privateDashboard.loadConfig()).getOrThrow()
+                    }
+                }
+                if (res.isFailure) {
+                    settings.setServiceLanAccess(id, !enabled)
+                    _state.update { st -> st.copy(services = st.services.map {
+                        if (it.id == id) it.copy(lanAccess = !enabled) else it
+                    }) }
+                    logActivity("nginx listen update failed: ${res.exceptionOrNull()?.message}")
+                    return@launch
+                }
+            }
             if (id == "filehome") {
                 withContext(Dispatchers.IO) {
                     sharing.ensureFileHomeListen(enabled).onFailure {
@@ -1509,6 +1524,7 @@ class ServerController(private val ctx: Context) {
         if (sharing.fileHomeInstalled()) settings.ensureServiceLanAccess("filehome")
         if (probe.aiPocketInstalled) settings.ensureServiceLanAccess("aipocket")
         if (probe.hasAppDemo) settings.ensureServiceLanAccess("node")
+        if (probe.hasNginx) settings.ensureServiceLanAccess("nginx")
         val signature = buildString {
             append(probe.osName).append('|')
             append(probe.phpVersions).append(probe.nodeVersions).append('|')
@@ -1527,7 +1543,8 @@ class ServerController(private val ctx: Context) {
             append(settings.getString("filehome_root", "/root"))
             append(settings.serviceLanAccess("aipocket"))
             append(settings.serviceLanAccess("filehome"))
-            append(settings.serviceLanAccess("node")).append('|')
+            append(settings.serviceLanAccess("node"))
+            append(settings.serviceLanAccess("nginx")).append('|')
 
             for (project in projects.state.value) {
                 append(project.id).append(project.enabled).append(project.port)

@@ -67,7 +67,7 @@
 
 - Mounts are isolated in a private namespace.
 - MariaDB and PostgreSQL listen on localhost only.
-- AI Pocket, FileHome and the Node demo listen on 127.0.0.1 by default; enable LAN access per service in its detail sheet when needed (that bypasses the gate login on the direct port).
+- AI Pocket, FileHome, the Node demo and the nginx gate listen on 127.0.0.1 by default; enable LAN access per service in its detail sheet when needed. Direct app ports bypass the gate login; the nginx gate itself still requires Tinyauth login.
 - The MCP server requires a token and is closed to the network by default.
 - Deleting the rootfs is refused while anything is still mounted inside it.
 
