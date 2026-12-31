@@ -42,7 +42,7 @@ NPM_BIN=$(command -v npm || true)
 [ -n "$NPM_BIN" ] || fail "npm is still missing after install"
 log "node $("$NODE_BIN" -v 2>/dev/null) · npm $("$NPM_BIN" -v 2>/dev/null)"
 
-# Port clash check: the other services use 8080/3000/3306/5432/2222/8642.
+# Port clash check: the other services use 8080/8088/3000/3306/5432/2222/8642.
 if (exec 3<>/dev/tcp/127.0.0.1/$PORT) 2>/dev/null; then
   exec 3>&- 2>/dev/null || true
   log "warning: port $PORT is already in use by another process"

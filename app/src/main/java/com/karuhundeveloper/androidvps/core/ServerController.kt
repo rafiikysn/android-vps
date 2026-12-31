@@ -438,7 +438,7 @@ class ServerController(private val ctx: Context) {
                 projects.ensureConfigs()
                 reconcile()
                 // Bring the new stack up right away when the server is already running, so
-                // the landing page at :8080 works without another tap.
+                // the landing page at :8088 works without another tap.
                 if (_state.value.running) {
                     val ids = buildList {
                         addAll(listOf("nginx", "php", "node", "cron"))
@@ -1020,6 +1020,7 @@ class ServerController(private val ctx: Context) {
             append(probe.hasAppDemo).append(probe.hasPostgres).append('|')
             append(probe.hermesVersion).append(probe.nineRouterVersion).append('|')
             append(probe.tailscaleVersion).append(probe.ngrokVersion).append(probe.paperVersion)
+            append(probe.aiPocketInstalled).append('|')
             append(settings.paperVersion).append(ngrok.readTunnels()).append('|')
             append(settings.webServer).append(settings.sshPort).append(settings.sshPasswordAuth)
             append(token().isNotBlank()).append(schedules.cronInstalled)
@@ -1051,10 +1052,10 @@ class ServerController(private val ctx: Context) {
             define(
                 "caddy", "Caddy",
                 "/usr/local/bin/caddy run --config /etc/caddy/Caddyfile --adapter caddyfile",
-                "/", 8080, true,
+                "/", 8088, true,
             )
         } else if (probe.hasNginx) {
-            define("nginx", "nginx", "/usr/sbin/nginx -g 'daemon off;'", "/", 8080, true)
+            define("nginx", "nginx", "/usr/sbin/nginx -g 'daemon off;'", "/", 8088, true)
         }
         phpBinary(probe)?.let { php ->
             define("php", "PHP-FPM", "$php -F -R", "/", null, true)
@@ -1142,6 +1143,13 @@ class ServerController(private val ctx: Context) {
         }
         if (sharing.fileHomeInstalled()) {
             define("filehome", "FileHome", sharing.fileHomeCommand(), "/", SharingManager.FILEHOME_PORT, true)
+        }
+        if (probe.aiPocketInstalled) {
+            define(
+                "aipocket", "AI Pocket",
+                "python3 dev-server.py 8080", "/root/ai-pocket", 8080, true,
+                env = mapOf("AIPOCKET_HOST" to "127.0.0.1", "AIPOCKET_NO_RELOAD" to "1"),
+            )
         }
         if (probe.paperVersion != null) {
             val ram = settings.getInt("paper_ram_mb", 2048)
@@ -1470,9 +1478,9 @@ class ServerController(private val ctx: Context) {
         if (!probe.rootfsReady) return emptyList()
         val defs = mutableListOf<ServiceDef>()
         if (settings.webServer == "caddy" && probe.hasCaddy) {
-            defs += ServiceDef("caddy", "Caddy", "Web server · port 8080", 8080, listOf("caddy"))
+            defs += ServiceDef("caddy", "Caddy", "Web server · port 8088", 8088, listOf("caddy"))
         } else if (probe.hasNginx) {
-            defs += ServiceDef("nginx", "nginx", "Web server · port 8080", 8080, listOf("nginx"), autoStart = true)
+            defs += ServiceDef("nginx", "nginx", "Web server · port 8088", 8088, listOf("nginx"), autoStart = true)
         }
         phpBinary(probe)?.let { bin ->
             val ver = runtimes.defaultVersion(RuntimeKind.PHP) ?: "default"
@@ -1539,6 +1547,12 @@ class ServerController(private val ctx: Context) {
                 "filehome", "FileHome", "Web files · :${SharingManager.FILEHOME_PORT}",
                 SharingManager.FILEHOME_PORT, listOf("filebrowser"), autoStart = true,
                 endpoint = "http://127.0.0.1:${SharingManager.FILEHOME_PORT}",
+            )
+        }
+        if (probe.aiPocketInstalled) {
+            defs += ServiceDef(
+                "aipocket", "AI Pocket", "Web app · port 8080", 8080,
+                listOf("python3"), autoStart = true, endpoint = "http://127.0.0.1:8080",
             )
         }
         if (probe.paperVersion != null) {

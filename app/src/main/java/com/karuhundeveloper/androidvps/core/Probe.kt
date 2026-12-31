@@ -47,6 +47,7 @@ data class Probe(
     val ngrokVersion: String? = null,
     val paperVersion: String? = null,
     val javaVersion: String? = null,
+    val aiPocketInstalled: Boolean = false,
 ) {
     val hasNginx get() = "nginx" in installedBins
     val hasSsh get() = "ssh" in installedBins
@@ -85,8 +86,9 @@ data class Probe(
 
 object KnownPorts {
     private val byId = mapOf(
-        "nginx" to 8080,
-        "caddy" to 8080,
+        "nginx" to 8088,
+        "caddy" to 8088,
+        "aipocket" to 8080,
         "node" to 3000,
         "mariadb" to 3306,
         "postgres" to 5432,
@@ -120,6 +122,7 @@ object ProcMatch {
         "paper" to Regex("paper.*\\.jar|papermc|io\\.papermc"),
         "samba" to Regex("(^|/)(smbd|nmbd)(\\s|$)"),
         "filehome" to Regex("(^|/)filebrowser(\\s|$)"),
+        "aipocket" to Regex("dev-server\\.py"),
     )
 
     fun idsFor(cmd: String): Set<String> {
@@ -220,6 +223,7 @@ class Prober(private val paths: Paths) {
             ngrokVersion = result.value("ngrok")?.ifBlank { null },
             paperVersion = result.value("paper")?.ifBlank { null },
             javaVersion = result.value("java")?.ifBlank { null },
+            aiPocketInstalled = result.value("aipocket") == "1",
         )
     }
 
@@ -269,6 +273,7 @@ class Prober(private val paths: Paths) {
               [ -f "${'$'}f" ] && echo "has.postgres=1"
             done
             [ -f "${'$'}R/root/app/server.js" ] && echo "appdemo=1"
+            [ -f "${'$'}R/root/ai-pocket/dev-server.py" ] && echo "aipocket=1"
             [ -x "${'$'}R/usr/local/bin/node" ] && echo "nodeusrlocal=1"
             for d in "${'$'}R"/etc/php/*/; do
               [ -f "${'$'}d/fpm/php-fpm.conf" ] || continue

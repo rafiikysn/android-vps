@@ -30,8 +30,8 @@ echo "== PHP $PHP_VER"
 echo "== nginx config"
 cat > /etc/nginx/sites-available/default <<'EOF'
 server {
-    listen 8080 default_server;
-    listen [::]:8080 default_server;
+    listen 8088 default_server;
+    listen [::]:8088 default_server;
     server_name _;
     root /var/www/html;
     index index.php index.html;
@@ -67,7 +67,7 @@ cat > /var/www/html/index.php <<'EOF'
 <?php
 $php = PHP_VERSION;
 $checks = [];
-foreach (['nginx :8080' => 8080, 'node :3000' => 3000] as $name => $port) {
+foreach (['nginx :8088' => 8088, 'node :3000' => 3000] as $name => $port) {
     $fp = @fsockopen('127.0.0.1', $port, $errno, $errstr, 0.3);
     $checks[$name] = $fp ? true : false;
     if ($fp) fclose($fp);

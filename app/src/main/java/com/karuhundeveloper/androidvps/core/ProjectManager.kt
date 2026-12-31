@@ -987,7 +987,7 @@ class ProjectManager(
     private fun shQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     companion object {
-        private val RESERVED_PORTS = setOf(8080, 8081, 3000, 2222, 3306, 5432, 2019, 8642, 20128, 4040, 25565)
+        private val RESERVED_PORTS = setOf(8080, 8081, 8088, 3000, 2222, 3306, 5432, 2019, 8642, 20128, 4040, 25565)
         private val SLUG_PATTERN = Regex("[a-z0-9][a-z0-9-]{0,47}")
 
         /** Folders that need symlink support, so they live in app storage for shared projects. */

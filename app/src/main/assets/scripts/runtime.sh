@@ -182,7 +182,7 @@ case "$KIND" in
         mkdir -p /etc/caddy
         if [ ! -f /etc/caddy/Caddyfile ]; then
           cat > /etc/caddy/Caddyfile <<'EOF'
-:8080 {
+:8088 {
 	root * /var/www/html
 	encode gzip
 	php_fastcgi unix//run/php/php-fpm.sock

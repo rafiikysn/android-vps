@@ -294,7 +294,7 @@ fun HomeScreenV33(
                 Text("Server stack", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "nginx on :8080, PHP, Node demo on :3000. MariaDB is optional and stays on 127.0.0.1.",
+                    "nginx on :8088, PHP, Node demo on :3000. MariaDB is optional and stays on 127.0.0.1.",
                     fontSize = 12.sp, color = c.muted,
                 )
                 Spacer(Modifier.height(10.dp))
@@ -628,7 +628,9 @@ fun ServicesScreenV33(state: ServerState, controller: ServerController, onOpenTe
                         }
                     }
                 }
-                V33Chip("Publish", Icons.Outlined.Cloud, selected = true) { showPublish = true }
+                if (s.port != null) {
+                    V33Chip("Publish", Icons.Outlined.Cloud, selected = true) { showPublish = true }
+                }
                 V33Chip("Shell", Icons.Outlined.Terminal) { selected = null; onOpenTerminal() }
             }
         }
@@ -733,7 +735,7 @@ fun ServicesScreenV33(state: ServerState, controller: ServerController, onOpenTe
             Text("Choose a provider. The result is verified and shown in a dialog.",
                 fontSize = 12.sp, color = c.muted)
             Spacer(Modifier.height(12.dp))
-            val port = s.port ?: 8080
+            val port = s.port ?: 8088
             val cfReady = controller.token().isNotBlank()
             val ngrokReady = controller.ngrokToken().isNotBlank()
             val ngrokSvc = state.services.firstOrNull { it.id == "ngrok" }

@@ -50,7 +50,7 @@
 
 | Service | Port |
 | --- | --- |
-| nginx / Caddy | 8080 |
+| nginx / Caddy | 8088 |
 | Node.js | 3000 |
 | SSH | 2222 |
 | MariaDB | 3306 |

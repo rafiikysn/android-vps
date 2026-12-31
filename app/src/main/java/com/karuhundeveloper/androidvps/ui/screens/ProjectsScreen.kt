@@ -654,7 +654,7 @@ private fun ProjectDialog(
                         keyboardType = KeyboardType.Number,
                     )
                     Text(
-                        "Ports 1024–65535. Ports used by built-in services (8080, 8081, 3000, 2222, " +
+                        "Ports 1024–65535. Ports used by built-in services (8080, 8081, 8088, 3000, 2222, " +
                             "3306, 5432, 8642, 20128, 4040, 25565) are reserved. " +
                             "Changing it restarts the project.",
                         style = MaterialTheme.typography.labelSmall,

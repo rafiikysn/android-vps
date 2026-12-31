@@ -413,7 +413,7 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                 Column(Modifier.weight(1f)) {
                     Text("Local address", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Text(
-                        state.localIp?.let { "http://$it:8080" } ?: "Not connected to Wi-Fi",
+                        state.localIp?.let { "http://$it:8088" } ?: "Not connected to Wi-Fi",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -743,7 +743,7 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                 Column(Modifier.weight(1f)) {
                     Text("nginx", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Text(
-                        "Installed with the stack. Listens on port 8080.",
+                        "Installed with the stack. Listens on port 8088.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -763,7 +763,7 @@ fun SettingsScreen(state: ServerState, controller: ServerController) {
                     Text("Caddy", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Text(
                         if (caddyInstalled) {
-                            "Installed. Uses /etc/caddy/Caddyfile and port 8080."
+                            "Installed. Uses /etc/caddy/Caddyfile and port 8088."
                         } else {
                             "Install Caddy from Services → Runtimes to use it."
                         },

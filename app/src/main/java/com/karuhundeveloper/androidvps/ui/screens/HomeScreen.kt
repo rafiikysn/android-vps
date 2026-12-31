@@ -91,7 +91,7 @@ fun HomeScreen(
         )
 
         if (state.running && state.localIp != null) {
-            val url = "http://${state.localIp}:8080"
+            val url = "http://${state.localIp}:8088"
             TextButton(onClick = { openUrl(context, url) }) {
                 Text(url, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             }
@@ -247,7 +247,7 @@ private fun StackCard(state: ServerState, controller: ServerController) {
         Text("Install the stack", style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(6.dp))
         Text(
-            "nginx on 8080, PHP 8 with SQLite, Node.js on 3000. MariaDB is optional and stays on 127.0.0.1.",
+            "nginx on 8088, PHP 8 with SQLite, Node.js on 3000. MariaDB is optional and stays on 127.0.0.1.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
