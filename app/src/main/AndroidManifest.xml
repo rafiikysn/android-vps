@@ -15,6 +15,13 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <queries>
+        <package android:name="me.bmax.apatch" />
+        <package android:name="com.topjohnwu.magisk" />
+        <package android:name="me.weishu.kernelsu" />
+        <package android:name="com.rifsxd.ksunext" />
+    </queries>
+
     <application
         android:name=".AndroidVpsApp"
         android:allowBackup="false"
@@ -55,6 +62,15 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Polls Telegram for remote commands and runs them inside the local Debian userland." />
+        </service>
+
+        <service
+            android:name=".service.ChargeLimitService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Monitors battery level and stops or resumes charging at the configured limit." />
         </service>
 
         <provider

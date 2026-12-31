@@ -92,13 +92,14 @@ fun AppRoot(controller: ServerController) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val terminalProject = projectTerminalId?.let { id -> projects.firstOrNull { it.id == id } }
 
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= 33 &&
+    // Ask for notifications only after root is settled. On first launch the root manager's
+    // prompt and Android's permission dialog would otherwise fight over the foreground and
+    // the root prompt can be dropped (seen with APatch).
+    LaunchedEffect(state.rootGranted) {
+        if (state.rootGranted && Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
-        ) {
-            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
+        ) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     Scaffold(

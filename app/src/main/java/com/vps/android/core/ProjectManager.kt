@@ -843,60 +843,6 @@ class ProjectManager(
         save()
     }
 
-    /**
-     * Exports the project definitions as JSON. Project files are not included; this is a
-     * portable manifest for another install or for version control.
-     */
-    fun manifestJson(): String =
-        if (manifest.exists()) manifest.readText() else buildManifest(_projects.value)
-
-    /**
-     * Replaces the project list with an imported manifest after validating ports and slugs.
-     * Running processes are stopped and generated configs are rewritten. Returns an error
-     * message, or null on success.
-     */
-    fun importManifest(text: String): String? {
-        if (!rootfs.installed) return "Install Debian first."
-        val imported = runCatching { parse(text) }
-            .getOrElse { return "That file is not a valid AndroidVPS manifest." }
-        if (imported.isEmpty()) return "The manifest has no projects."
-        if (imported.any { it.name.isBlank() || it.slug.isBlank() }) {
-            return "The manifest has a project without a name or folder."
-        }
-        if (imported.map { it.slug }.distinct().size != imported.size) {
-            return "The manifest has duplicate project folders."
-        }
-        if (imported.any { !it.slug.matches(SLUG_PATTERN) }) {
-            return "The manifest has an invalid project folder name."
-        }
-        if (imported.any { it.path != guestProjectPath(it.slug, it.storage) }) {
-            return "The manifest points a project outside the project folders."
-        }
-        if (imported.any { it.storage == ProjectStorage.SHARED } && !sharedStorageReady()) {
-            return "This manifest uses shared storage. Allow all-files access in Settings → Projects first."
-        }
-        val ports = imported.filter { it.mode != ProjectMode.SUPERVISOR }.map { it.port }
-        if (ports.any { it !in 1024..65535 || it in RESERVED_PORTS }) {
-            return "The manifest has an invalid or reserved port."
-        }
-        if (ports.distinct().size != ports.size) {
-            return "Two projects in the manifest use the same port."
-        }
-
-        for (project in _projects.value) {
-            if (project.enabled && project.hasProcess) onStopService?.invoke(project.serviceId)
-            removeSite(project)
-            removeWorker(project)
-        }
-        _projects.value = imported
-        save()
-        ensureConfigs()
-        _diskUsage.value = emptyMap()
-        append("Imported ${imported.size} project(s) from a manifest")
-        onChanged?.invoke(ProjectChange.REFRESHED, null)
-        return null
-    }
-
     private fun buildManifest(list: List<Project>): String {
         val array = JSONArray()
         for (p in list) {

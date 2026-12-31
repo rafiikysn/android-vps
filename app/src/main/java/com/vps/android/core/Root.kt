@@ -1,5 +1,7 @@
 package com.vps.android.core
 
+import android.content.Context
+import android.content.Intent
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -54,6 +56,32 @@ object Root {
 
     /** The manager that granted root, or null when nothing is granted yet. */
     fun manager(): String? = managerName.ifBlank { null }
+
+    /** Package name of an installed root manager, or null when none is visible. */
+    fun installedManagerPackage(ctx: Context): String? {
+        val pm = ctx.packageManager
+        for (pkg in listOf(
+            "me.bmax.apatch",
+            "com.topjohnwu.magisk",
+            "me.weishu.kernelsu",
+            "com.rifsxd.ksunext",
+        )) {
+            val found = runCatching { pm.getPackageInfo(pkg, 0) }.getOrNull() != null
+            if (found) return pkg
+        }
+        return null
+    }
+
+    /** APatch never shows an su prompt; the user has to enable the app in its SuperUser tab. */
+    fun isApatch(ctx: Context): Boolean = installedManagerPackage(ctx) == "me.bmax.apatch"
+
+    /** Open the installed root manager so the user can grant access manually (APatch). */
+    fun openManager(ctx: Context): Boolean {
+        val pkg = installedManagerPackage(ctx) ?: return false
+        val intent = ctx.packageManager.getLaunchIntentForPackage(pkg) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { ctx.startActivity(intent) }.isSuccess
+    }
 
     /** Path of the su binary/hook that worked, for the diagnostics card. */
     fun suBinary(): String? = suPath

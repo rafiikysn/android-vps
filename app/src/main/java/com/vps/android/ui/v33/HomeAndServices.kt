@@ -139,6 +139,7 @@ fun HomeScreenV33(
         V33Card {
             val hasRoot = state.rootGranted
             val hasRootfs = state.rootfsReady
+            val apatch = remember { controller.isApatchManager() }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 V33Dot(
                     when {
@@ -190,7 +191,9 @@ fun HomeScreenV33(
             } else {
                 Text(
                     when {
-                        !hasRoot -> "Grant superuser access for AndroidVPS in your root manager, then come back."
+                        !hasRoot -> if (apatch)
+                            "APatch does not show a root prompt. Open APatch → SuperUser, enable AndroidVPS, then come back."
+                        else "Grant superuser access for AndroidVPS in your root manager, then come back."
                         else -> "Install Debian, or adopt the Linux chroot already on this device."
                     },
                     fontSize = 12.sp, color = c.muted,
@@ -258,8 +261,8 @@ fun HomeScreenV33(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
                     !hasRoot -> {
-                        V33Button("Grant root access", primary = true, modifier = Modifier.weight(1f)) {
-                            controller.requestRootAccess()
+                        V33Button(if (apatch) "Open APatch" else "Grant root access", primary = true, modifier = Modifier.weight(1f)) {
+                            if (apatch) controller.openRootManager() else controller.requestRootAccess()
                         }
                         V33Button("Details", primary = false, modifier = Modifier.weight(1f)) { onSettings() }
                     }

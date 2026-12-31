@@ -46,18 +46,7 @@ class DatabaseManager(
     private val _state = MutableStateFlow(DatabaseState(installed = installed()))
     val state: StateFlow<DatabaseState> = _state.asStateFlow()
 
-    private val secrets by lazy {
-        val key = MasterKey.Builder(ctx)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            ctx,
-            "avps_databases",
-            key,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
-    }
+    private val secrets by lazy { SecurePrefs.open(ctx, "avps_databases") }
 
     init {
         _state.value = _state.value.copy(credentials = loadCredentials())

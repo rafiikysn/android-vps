@@ -138,24 +138,12 @@ class ServerController(private val ctx: Context) {
     val funnelProxy = FunnelProxyManager(ctx, paths, chroot)
     val privateDashboard = PrivateDashboardManager(ctx, paths, chroot, settings)
 
-    private val secrets by lazy {
-        val key = MasterKey.Builder(ctx)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            ctx,
-            "avps_secrets",
-            key,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
-    }
+    private val secrets by lazy { SecurePrefs.open(ctx, "avps_secrets") }
 
     val runtimes = RuntimeManager(ctx, paths, chroot, rootfs, fs)
     val projects = ProjectManager(ctx, paths, chroot, runtimes, rootfs)
     val schedules = ScheduleManager(paths, chroot, rootfs)
     val databases = DatabaseManager(ctx, paths, chroot)
-    val backups = BackupManager(paths, chroot, projects, rootfs)
     val tunnels = TunnelManager(ctx, paths, secrets)
     val health = HealthMonitor(projects)
     val metrics = MetricsSampler(paths) { serverRootPids() }
@@ -193,13 +181,21 @@ class ServerController(private val ctx: Context) {
         if (lanToggleable(id)) settings.serviceLanAccess(id)
         else port != null && port in lastProbe.lanPorts
 
-    /** The demo server may bind 3000 (fresh installs) or 3010 (older trees); use what it owns. */
+    /**
+     * The demo server may bind 3000 (fresh installs) or 3010 (older trees). Remember the
+     * last observed port so stopping the service does not make the UI and start command
+     * jump back to a different port.
+     */
     private fun demoNodePort(probe: Probe): Int {
         val pid = probe.procs.firstOrNull { it.cmd.contains("/root/app/server.js") }?.pid
         if (pid != null) {
-            probe.portOwners.entries.firstOrNull { it.value == pid }?.key?.let { return it }
+            probe.portOwners.entries.firstOrNull { it.value == pid }?.key?.let { port ->
+                if (settings.getInt("node.port", 0) != port) settings.putInt("node.port", port)
+                return port
+            }
         }
-        return 3000
+        val cached = settings.getInt("node.port", 0)
+        return if (cached in 1..65535) cached else 3000
     }
 
     @Volatile
@@ -254,7 +250,8 @@ class ServerController(private val ctx: Context) {
         if (settings.chargeLimitEnabled) {
             com.vps.android.service.ChargeLimitService.start(ctx)
         }
-        scope.launch { bootstrap() }
+        // Root is requested from MainActivity.onResume instead of Application.onCreate so the
+        // root manager prompt has a foreground activity to attach to.
         startProbeLoop()
     }
 
@@ -262,22 +259,12 @@ class ServerController(private val ctx: Context) {
 
     /** Root check, rootfs adoption, then the first status scan. */
     private suspend fun bootstrap() {
-        var granted = Root.requestRoot()
+        val granted = Root.requestRoot()
         _state.update { it.copy(rootGranted = granted, rootManager = Root.manager().orEmpty()) }
         if (!granted) {
-            // APatch/KernelSU sometimes need the foreground UI ready before su answers, and
-            // some managers reject the first call right after a cold start. Retry with backoff.
-            for (wait in listOf(800L, 1_500L, 2_500L, 4_000L)) {
-                delay(wait)
-                granted = Root.requestRoot()
-                _state.update { it.copy(rootGranted = granted, rootManager = Root.manager().orEmpty()) }
-                if (granted) break
-            }
-            if (!granted) {
-                logActivity("Root is required. Grant it in your root manager (Magisk / KernelSU / APatch), then grant access from Home.")
-                _state.update { it.copy(phase = Rootfs.Phase.Absent) }
-                return
-            }
+            logActivity("Root is required. Grant it in your root manager (Magisk / KernelSU / APatch), then grant access from Home.")
+            _state.update { it.copy(phase = Rootfs.Phase.Absent) }
+            return
         }
         adoptConfiguredRootfs()
         if (rootfs.installed) vps.installScripts()
@@ -291,8 +278,15 @@ class ServerController(private val ctx: Context) {
      */
     fun onAppResume() {
         if (Root.hasShell()) {
-            val known = _state.value.rootGranted
-            if (!known) _state.update { it.copy(rootGranted = true, rootManager = Root.manager().orEmpty()) }
+            if (!_state.value.rootGranted) {
+                _state.update { it.copy(rootGranted = true, rootManager = Root.manager().orEmpty()) }
+                scope.launch {
+                    adoptConfiguredRootfs()
+                    if (rootfs.installed) vps.installScripts()
+                    refreshInstallHistory()
+                    refreshState()
+                }
+            }
             return
         }
         scope.launch {
@@ -300,6 +294,8 @@ class ServerController(private val ctx: Context) {
             if (granted) {
                 _state.update { it.copy(rootGranted = true, rootManager = Root.manager().orEmpty()) }
                 adoptConfiguredRootfs()
+                if (rootfs.installed) vps.installScripts()
+                refreshInstallHistory()
                 refreshState()
             } else {
                 _state.update { it.copy(rootGranted = false, rootManager = "") }
@@ -393,6 +389,12 @@ class ServerController(private val ctx: Context) {
         _state.update { it.copy(activity = it.activity + "Requesting root access…") }
         scope.launch { bootstrap() }
     }
+
+    /** True when the installed manager (APatch) only grants root from its own SuperUser tab. */
+    fun isApatchManager(): Boolean = Root.isApatch(ctx)
+
+    /** Bring the root manager to the foreground so the user can grant access. */
+    fun openRootManager(): Boolean = Root.openManager(ctx)
 
     /** Fresh download into the configured path when nothing usable exists. */
     fun installRootfs() {
@@ -1506,6 +1508,7 @@ class ServerController(private val ctx: Context) {
     // ---- runtime / service definitions ---------------------------------------------------
 
     private var defsSignature: String? = null
+    private var syncedFileHomeLan: Boolean? = null
 
     /**
      * Writes one definition file per service under `/etc/vps/services.d/` and fills in new
@@ -1517,7 +1520,16 @@ class ServerController(private val ctx: Context) {
     private fun ensureServiceDefs() {
         if (!rootfs.installed) return
         val probe = lastProbe
-        if (sharing.fileHomeInstalled()) settings.ensureServiceLanAccess("filehome")
+        if (sharing.fileHomeInstalled()) {
+            val lan = settings.ensureServiceLanAccess("filehome")
+            if (syncedFileHomeLan != lan) {
+                sharing.ensureFileHomeListen(lan)
+                    .onSuccess { syncedFileHomeLan = lan }
+                    .onFailure { logActivity("FileHome listen update failed: ${it.message}") }
+            }
+        } else {
+            syncedFileHomeLan = null
+        }
         if (probe.aiPocketInstalled) settings.ensureServiceLanAccess("aipocket")
         if (probe.hasAppDemo) settings.ensureServiceLanAccess("node")
         if (probe.hasNginx) settings.ensureServiceLanAccess("nginx")

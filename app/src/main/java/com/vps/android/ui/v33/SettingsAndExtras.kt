@@ -61,7 +61,6 @@ import com.vps.android.core.ServerState
 import com.vps.android.core.SvcStatus
 import com.vps.android.ui.screens.TunnelScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import java.io.File
 import kotlinx.coroutines.launch
 import com.vps.android.ui.theme.vpsColors
 
@@ -73,17 +72,12 @@ fun SettingsScreenV33(controller: ServerController, onBack: () -> Unit, onOpen: 
     val updater = remember(ctx) { Updater(ctx) }
     val state by controller.state.collectAsStateWithLifecycle()
     val settingsRev by controller.settings.changes.collectAsStateWithLifecycle()
+    // Reading the revision invalidates this screen whenever any setting changes.
+    if (settingsRev < 0L) return
     var themeSheet by remember { mutableStateOf(false) }
     var aboutSheet by remember { mutableStateOf(false) }
     var phantomSheet by remember { mutableStateOf(false) }
     var chargeSheet by remember { mutableStateOf(false) }
-    var backupSheet by remember { mutableStateOf(false) }
-    var manifestSheet by remember { mutableStateOf(false) }
-    var restoreTarget by remember { mutableStateOf<File?>(null) }
-    var backupList by remember { mutableStateOf(emptyList<File>()) }
-    var backupBusy by remember { mutableStateOf(false) }
-    var backupMsg by remember { mutableStateOf("") }
-    var manifestText by remember { mutableStateOf("") }
     var checkText by remember { mutableStateOf("Checked just now") }
     var checking by remember { mutableStateOf(false) }
     LaunchedEffect(checking) {
@@ -151,7 +145,10 @@ fun SettingsScreenV33(controller: ServerController, onBack: () -> Unit, onOpen: 
                     if (state.rootGranted) {
                         V33Pill("OK", "ok")
                     } else {
-                        V33Chip("Grant", selected = true) { controller.requestRootAccess() }
+                        val apatch = remember { controller.isApatchManager() }
+                        V33Chip(if (apatch) "Open APatch" else "Grant", selected = true) {
+                            if (apatch) controller.openRootManager() else controller.requestRootAccess()
+                        }
                     }
                 },
             )
@@ -284,30 +281,6 @@ fun SettingsScreenV33(controller: ServerController, onBack: () -> Unit, onOpen: 
         }
 
         Spacer(Modifier.height(30.dp))
-        V33SectionTitle("Data")
-        Spacer(Modifier.height(8.dp))
-        V33Card {
-            V33Row("Backup & restore", "Create or restore a full Debian backup",
-                trailing = { Text("›", fontSize = 18.sp, color = c.muted) },
-                onClick = {
-                    backupSheet = true
-                    backupMsg = ""
-                    scope.launch {
-                        backupList = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            controller.backups.list()
-                        }
-                    }
-                })
-            V33Divider()
-            V33Row("Project manifest", "Copy or review projects.json",
-                trailing = { Text("›", fontSize = 18.sp, color = c.muted) },
-                onClick = {
-                    manifestText = controller.projects.manifestJson()
-                    manifestSheet = true
-                })
-        }
-
-        Spacer(Modifier.height(30.dp))
         V33SectionTitle("About")
         Spacer(Modifier.height(8.dp))
         V33Card {
@@ -407,96 +380,6 @@ fun SettingsScreenV33(controller: ServerController, onBack: () -> Unit, onOpen: 
         }
         Spacer(Modifier.height(20.dp))
     }
-
-    V33Sheet(backupSheet, { backupSheet = false }) {
-        Text("Backup & restore", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.text)
-        Spacer(Modifier.height(8.dp))
-        V33Button(if (backupBusy) "Creating backup…" else "Create backup", primary = true) {
-            if (!backupBusy) {
-                backupBusy = true
-                backupMsg = "Starting backup…"
-                scope.launch {
-                    val res = controller.backups.create { line -> backupMsg = line }
-                    backupBusy = false
-                    backupMsg = res.fold(
-                        { "Saved ${it.file.name} (${it.bytes / 1024} KB, ${it.databases} DB)" },
-                        { "Backup failed: ${it.message}" },
-                    )
-                    backupList = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        controller.backups.list()
-                    }
-                }
-            }
-        }
-        if (backupMsg.isNotBlank()) {
-            Spacer(Modifier.height(8.dp))
-            Text(backupMsg, fontSize = 11.5.sp, color = c.muted)
-        }
-        Spacer(Modifier.height(12.dp))
-        V33Divider()
-        if (backupList.isEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            Text("No backups yet.", fontSize = 12.5.sp, color = c.muted)
-        } else {
-            for (f in backupList.take(8)) {
-                V33Row(f.name, "${f.length() / 1024} KB", monoSubtitle = true, trailing = {
-                    V33Chip("Restore", tone = "danger") { restoreTarget = f }
-                })
-            }
-        }
-        Spacer(Modifier.height(20.dp))
-    }
-
-    V33Sheet(restoreTarget != null, { restoreTarget = null }) {
-        val f = restoreTarget ?: return@V33Sheet
-        Text("Restore backup", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.text)
-        Spacer(Modifier.height(8.dp))
-        Text("Restoring ${f.name} overwrites project folders and imports the manifest. This cannot be undone.",
-            fontSize = 13.sp, color = c.muted)
-        Spacer(Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.weight(1f)) {
-                V33Button("Restore", primary = false, danger = true) {
-                    val target = f
-                    restoreTarget = null
-                    backupSheet = true
-                    backupBusy = true
-                    backupMsg = "Restoring ${target.name}…"
-                    scope.launch {
-                        val res = controller.backups.restore(target) { line -> backupMsg = line }
-                        backupBusy = false
-                        backupMsg = res.fold({ "Restored ${target.name}" }, { "Restore failed: ${it.message}" })
-                        backupList = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            controller.backups.list()
-                        }
-                    }
-                }
-            }
-            Box(Modifier.weight(1f)) { V33Button("Cancel", primary = false) { restoreTarget = null } }
-        }
-        Spacer(Modifier.height(20.dp))
-    }
-
-    V33Sheet(manifestSheet, { manifestSheet = false }) {
-        Text("Project manifest", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = c.text)
-        Spacer(Modifier.height(8.dp))
-        Box(Modifier.fillMaxWidth().heightIn(max = 360.dp).clip(RoundedCornerShape(14.dp))
-            .background(c.termBg).padding(12.dp).verticalScroll(rememberScrollState())) {
-            Text(manifestText.ifBlank { "[]" }, fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace, color = c.termFg)
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.weight(1f)) {
-                V33Button("Copy JSON", primary = true) {
-                    val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
-                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("projects.json", manifestText))
-                }
-            }
-            Box(Modifier.weight(1f)) { V33Button("Close", primary = false) { manifestSheet = false } }
-        }
-        Spacer(Modifier.height(20.dp))
-    }
 }
 
 private fun openUrl(ctx: android.content.Context, url: String) {
@@ -510,6 +393,8 @@ fun PaperScreenV33(controller: ServerController, state: ServerState, onBack: () 
     val c = vpsColors()
     val scope = rememberCoroutineScope()
     val settingsRev by controller.settings.changes.collectAsStateWithLifecycle()
+    // Reading the revision invalidates this screen whenever any setting changes.
+    if (settingsRev < 0L) return
     var tab by remember { mutableStateOf(0) }
     var versions by remember { mutableStateOf(emptyList<String>()) }
     var showVersions by remember { mutableStateOf(false) }

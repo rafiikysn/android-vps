@@ -70,14 +70,7 @@ class TelegramBotService : Service() {
         startForeground(NOTIF_ID, notification)
     }
 
-    private fun secretPrefs(): SharedPreferences {
-        val key = MasterKey.Builder(this).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
-        return EncryptedSharedPreferences.create(
-            this, "avps_secrets", key,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
-    }
+    private fun secretPrefs(): SharedPreferences = com.vps.android.core.SecurePrefs.open(this, "avps_secrets")
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!started.compareAndSet(false, true)) return START_STICKY
