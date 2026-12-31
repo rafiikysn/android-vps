@@ -1615,6 +1615,19 @@ private fun PrivateDashboardCardModal(
             )
             Text("Private Dashboard · protected by Tinyauth", fontSize = 12.sp, color = c.muted)
             Spacer(Modifier.height(12.dp))
+            V33Field(name, { v -> if (!busy) name = v.take(60) }, "App name", mono = false)
+            Spacer(Modifier.height(8.dp))
+            V33Field(description, { v -> if (!busy) description = v.take(160) }, "Short description")
+            Spacer(Modifier.height(8.dp))
+            V33Field(
+                subPath,
+                { v -> if (!busy) subPath = v.filter { it.isLetterOrDigit() || it in "/._~-" }.take(80) },
+                "/app",
+                mono = true,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text("Preview: $previewUrl", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.muted, maxLines = 2)
+            Spacer(Modifier.height(12.dp))
             Text("DETECTED LOCALHOST SERVICES", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = c.muted)
             Spacer(Modifier.height(6.dp))
             if (scanning) {
@@ -1659,19 +1672,6 @@ private fun PrivateDashboardCardModal(
                 }
             }
             Spacer(Modifier.height(12.dp))
-            V33Field(name, { v -> if (!busy) name = v.take(60) }, "App name", mono = false)
-            Spacer(Modifier.height(8.dp))
-            V33Field(description, { v -> if (!busy) description = v.take(160) }, "Short description")
-            Spacer(Modifier.height(8.dp))
-            V33Field(
-                subPath,
-                { v -> if (!busy) subPath = v.filter { it.isLetterOrDigit() || it in "/._~-" }.take(80) },
-                "/app",
-                mono = true,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text("Preview: $previewUrl", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = c.muted, maxLines = 2)
-            Spacer(Modifier.height(8.dp))
             V33Field(
                 manualPort,
                 { v ->
