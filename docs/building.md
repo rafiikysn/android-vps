@@ -27,10 +27,15 @@ adb install -r app\build\outputs\apk\debug\app-debug.apk
 Bash:
 
 ```bash
+export ANDROID_HOME=$HOME/android-sdk
 export JAVA_HOME=/path/to/jdk-21
-./gradlew assembleDebug
+./gradlew assembleDebug -Pandroid.aapt2FromMavenOverride=$ANDROID_HOME/build-tools/36.0.0/aapt2
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
+
+If Gradle reports an `AAPT2 ... Daemon startup failed` error on Linux, the
+`-Pandroid.aapt2FromMavenOverride=.../aapt2` flag above points Gradle at the SDK build-tools
+binary instead of the bundled one. Omit it on setups where the default aapt2 works.
 
 The APK is about 74 MB because it bundles cloudflared.
 

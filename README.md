@@ -8,27 +8,21 @@
 
 **[Download the latest APK](https://github.com/rafiikysn/android-vps/releases/latest)**
 
-Package: `com.vps.android` · Version: `2.0.0`
 
 ## Features
 
-- **Native chroot:** Debian 12 arm64 with mounts isolated in their own namespace (`unshare -m`).
-- **Rootfs adoption:** reuse an existing Debian install, or download a fresh one.
-- **Root managers:** Magisk, KernelSU and APatch, with optional autostart through `service.d`.
-- **Home:** server status, OS and rootfs path, LAN IP, root manager, CPU/RAM/disk/network metrics, editable shortcuts and a service preview.
-- **Services:** start, stop, restart, logs, auto-start, crash watchdog, health check, per-service LAN access, adopt or kill detected apps, and publish through a tunnel.
-- **Projects:** PHP, Node.js, Python, Go, static sites and Supervisor workers with their own port, health state, disk usage, logs and a project terminal.
-- **Terminal:** a real Debian PTY shell.
-- **Web stack:** nginx or Caddy, PHP-FPM, Node.js demo, MariaDB, PostgreSQL and Supervisor.
-- **Runtimes:** PHP, Node.js, Go, Python, Hermes AI, 9Router, Caddy, databases, OpenSSH and Supervisor, installed with streaming logs.
-- **Remote access and tunnels:** SSH, Cloudflare Tunnel, Tailscale, ngrok, and Tailscale Funnel with Public Main (443) and Private Multi-App (8443).
-- **One-Gate Private Dashboard:** Tinyauth and nginx protect the private dashboard; every app route uses `auth_request`. Secret path, credentials and app cards are editable in the app.
-- **Sharing:** FileHome (FileBrowser Quantum), Samba, and an optional Activity Viewer that forwards FileHome activity to Telegram.
-- **Cron:** reads Debian's `/etc/crontab`, `/etc/cron.d` and user crontabs, keeps them in sync with the app list, and lets you add, edit, enable/disable, delete and inspect logs for both app and system jobs.
-- **Telegram bot:** long polling with `/start`, `/help`, `/status`, `/ip`, `/services`, `/restart`, `/sh`, `/apt` and `/storage`, plus an optional Hermes bridge.
-- **AI and games:** Hermes AI gateway, 9Router, optional AI Pocket detection on port 8080, and PaperMC with automatic Java selection.
-- **Device controls:** charge limiter with stop threshold and bypass charging, plus an Android phantom-killer toggle.
-- **Operations:** full Debian backup and restore, project manifest export, and an optional token-protected MCP server with an opt-in root shell tool.
+AndroidVPS gives you one place to run and look after a Debian server on a rooted phone.
+
+| Area | What it covers |
+| --- | --- |
+| **Server** | Start and stop the chroot, check status and metrics, arrange Home shortcuts, enable auto-start on boot. |
+| **Services and projects** | Run and control nginx/Caddy, PHP-FPM, Node.js, databases and other supervised services; deploy PHP, static, Node.js, Python, Go and worker projects on their own ports. |
+| **Runtimes and databases** | Install or switch PHP, Node.js, Go, Python, Hermes AI, 9Router, Caddy, MariaDB, PostgreSQL, OpenSSH and Supervisor; manage MariaDB databases. |
+| **Remote access** | SSH, MCP server, Cloudflare Tunnel, ngrok, Tailscale, Tailscale Funnel and the Tinyauth-protected Private Dashboard. |
+| **Sharing and bot** | FileHome, Samba shares, optional activity forwarding and a Telegram bot with commands. |
+| **Automation and device** | Cron jobs synced with Debian, charge limiter with bypass charging, phantom-killer control and battery optimization. |
+
+For step-by-step instructions, settings explanations and troubleshooting, read the **[User Manual](MANUAL.md)**.
 
 ## What this fork changes
 
@@ -57,7 +51,7 @@ Package: `com.vps.android` · Version: `2.0.0`
 4. Open **Settings → Access → Runtimes & databases** to install runtimes, databases, SSH, Supervisor, Caddy, Hermes AI and 9Router. The **Schedules** tab there manages cron jobs.
 5. Open **Settings → Access** for **Bot**, **Samba** and **FileHome**.
 6. Optional: enable **Auto-start on boot** under **Settings → Server**, and add shortcuts for Tailscale, Tunnel, PaperMC, Samba, FileHome or Bot on **Home**.
-7. Use **Settings → Data → Backup & restore** before large changes, and **Settings → Power** for the charge limiter.
+7. Use **Settings → Power** for the charge limiter and bypass charging, and **Settings → Android phantom killer** to disable the phantom-process monitor. For detailed instructions on every screen and feature, read the [User Manual](MANUAL.md).
 
 ## Default ports
 
@@ -69,7 +63,7 @@ Package: `com.vps.android` · Version: `2.0.0`
 | Tailscale Funnel | 443 public Main, 8443 public Private Multi-App |
 | FileHome | 8081 |
 | AI Pocket | 8080 |
-| Node.js demo | 3000 or the detected port |
+| Node.js demo | 3000 on fresh installs, or the detected/cached port (commonly 3010 on older trees) |
 | Samba | 445 |
 | SSH | 2222 |
 | MariaDB | 3306 |
@@ -119,15 +113,15 @@ Requires JDK 21 and Android SDK 36. Gradle 8.14.3 is included through the wrappe
 git clone https://github.com/rafiikysn/android-vps.git
 cd android-vps
 export ANDROID_HOME=$HOME/android-sdk
-./gradlew assembleDebug
+./gradlew assembleDebug -Pandroid.aapt2FromMavenOverride=$ANDROID_HOME/build-tools/36.0.0/aapt2
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The APK is written to `app/build/outputs/apk/debug/`.
+The APK is written to `app/build/outputs/apk/debug/`. The `-Pandroid.aapt2FromMavenOverride` flag is needed on some Linux setups where Gradle's bundled aapt2 daemon fails to start; point it at the aapt2 binary in your Android SDK build-tools 36.0.0 directory.
 
 | Folder | Contents |
 | --- | --- |
-| `app/src/main/java/com/vps/android/core/` | Server, chroot, runtime, cron, networking and backup logic |
+| `app/src/main/java/com/vps/android/core/` | Server, chroot, runtime, project, cron, tunnel, MCP and networking logic |
 | `app/src/main/java/com/vps/android/service/` | Foreground services, bot and charge limiter |
 | `app/src/main/java/com/vps/android/ui/v33/` | Current Compose UI |
 | `app/src/main/java/com/vps/android/ui/screens/` | Legacy and shared screens |
@@ -140,17 +134,17 @@ Pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md), [docs/buildin
 
 | **Home** | **Services** |
 | :---: | :---: |
-| <img src="docs/screenshots/home.jpg" width="180" alt="Home screen showing server status, system metrics, and stack installer"> | <img src="docs/screenshots/proces.jpg" width="180" alt="Services tab showing supervised processes"> |
+| <img src="docs/screenshots/home-v2.jpg" width="180" alt="Home screen showing server status, system metrics, shortcuts and running services"> | <img src="docs/screenshots/services-v2.jpg" width="180" alt="Services tab listing managed services, ports and status"> |
 
 | **Runtimes** | **Terminal** |
 | :---: | :---: |
-| <img src="docs/screenshots/runtime.jpg" width="180" alt="Runtimes tab for managing Go, Python, Hermes AI, and 9Router installations"> | <img src="docs/screenshots/terminal.jpg" width="180" alt="Built-in Debian bash terminal displaying system info via neofetch"> |
+| <img src="docs/screenshots/runtime-v2.jpg" width="180" alt="Runtimes tab with PHP and Node.js versions plus install buttons for Go and other runtimes"> | <img src="docs/screenshots/terminal-v2.jpg" width="180" alt="Built-in Debian bash terminal with root prompt and quick keys"> |
 
 | **Settings** | |
 | :---: | :---: |
-| <img src="docs/screenshots/setting.jpg" width="180" alt="Settings screen for root access, chroot filesystem path, and device optimizations"> | |
+| <img src="docs/screenshots/settings-v2.jpg" width="180" alt="Settings screen showing theme, server options and access controls"> | |
 
-> Screenshots are from an earlier UI build on a rooted Redmi 10C running LineageOS (Android 17).
+> Screenshots are from AndroidVPS 2.0.0 running on Android 17.
 
 ## Credits and license
 

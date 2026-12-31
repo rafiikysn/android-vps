@@ -4,6 +4,54 @@ All notable changes to AndroidVPS are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.0] - 2026-12-31
+
+Stability and remote-management release of the rooted fork. See
+[MANUAL.md](MANUAL.md) for the user manual.
+
+### Added
+
+- **One-Gate Private Dashboard:** Tinyauth login and nginx `auth_request` protect every
+  dashboard app route; secret path, Tinyauth credentials and app cards are editable in the
+  app.
+- **Sharing:** FileHome (FileBrowser Quantum), Samba shares with preset paths and credentials,
+  and optional Activity Viewer forwarding to Telegram.
+- **Telegram bot:** foreground long-polling service with Telegram credentials, admin chat ID,
+  lifecycle/storage notifications, opt-in system commands and an optional Hermes AI bridge.
+- **Charge limiter:** foreground monitor with configurable stop/resume thresholds and bypass
+  charging, plus manual phantom-killer controls.
+- **Tunnels:** ngrok support and Tailscale Funnel cards for Public Main (443), Private
+  Multi-App (8443) and the Private Dashboard.
+- **MCP server:** optional token-protected local HTTP MCP server with management tools and an
+  opt-in root shell tool.
+- **Per-service LAN access** switches (default loopback), service watchdog, health check and
+  auto-start controls.
+- **Cron sync:** read, add, edit, enable/disable, delete and inspect logs for app and system
+  jobs while keeping Debian cron files in sync.
+- **Four-tab Compose UI** with Home dashboard, Services, Projects, Terminal and Settings
+  sub-screens.
+
+### Changed
+
+- Package renamed to `com.vps.android`; versionCode 21.
+- FileHome listen address is kept in sync with its LAN setting at service setup.
+- Node.js demo port detection caches the last detected port so stop/start keeps the right port.
+- Secrets moved to Android Keystore-backed encrypted preferences with a safe fallback.
+- Build documentation notes the Linux aapt2 override flag when Gradle's bundled daemon fails.
+
+### Removed
+
+- **Backup & restore** and **Project manifest** (UI, controller wiring and `BackupManager`).
+  Back up the rootfs directory and app data with external tools instead.
+
+### Fixed
+
+- APatch root flow: detect APatch, open its manager, declare package queries and request
+  notification permission only after root is settled.
+- Charge limiter foreground service declaration and settings screen recomposition so power
+  switches update immediately.
+- Root access and service state handling on Android 14+/16.
+
 ## [1.0.0] - 2026-12-16
 
 First release of the rooted fork by rafiikysn, modified from AndroidVPS v0.8.1. Entries
