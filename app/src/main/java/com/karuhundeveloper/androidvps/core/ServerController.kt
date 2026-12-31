@@ -372,6 +372,7 @@ class ServerController(private val ctx: Context) {
             refreshState()
             projects.ensureConfigs()
             schedules.writeCronFiles()
+            withContext(Dispatchers.IO) { schedules.refresh() }
         }
     }
 
@@ -529,6 +530,7 @@ class ServerController(private val ctx: Context) {
                         }
                     }
                 }
+                withContext(Dispatchers.IO) { schedules.refresh() }
                 ensureServiceDefs()
                 prepareRuntime()
                 projects.ensureConfigs()

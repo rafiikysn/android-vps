@@ -73,6 +73,10 @@ fun SchedulesSection(state: ServerState, controller: ServerController) {
     var logLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var deleteJob by remember { mutableStateOf<ScheduledJob?>(null) }
 
+    LaunchedEffect(Unit) {
+        controller.schedules.sync()
+    }
+
     LaunchedEffect(logJob) {
         logLines = logJob?.let { job ->
             withContext(Dispatchers.IO) { controller.schedules.readLog(job.id) }
@@ -91,7 +95,7 @@ fun SchedulesSection(state: ServerState, controller: ServerController) {
                     Column(Modifier.weight(1f)) {
                         Text("Scheduled jobs", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                         Text(
-                            "Cron runs shell commands inside Debian while the server is up. Each job keeps its own output log.",
+                            "Cron runs shell commands inside Debian while the server is up. Existing system cron entries are read from the Debian tree.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -122,9 +126,12 @@ fun SchedulesSection(state: ServerState, controller: ServerController) {
                         Column(Modifier.weight(1f)) {
                             Text(job.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                             Text(
-                                "${job.schedule} · ${job.workdir}",
+                                if (job.external) "${job.schedule} · ${job.origin}"
+                                else "${job.schedule} · ${job.workdir}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             )
                             Text(
                                 job.command,
@@ -167,8 +174,14 @@ fun SchedulesSection(state: ServerState, controller: ServerController) {
                 }
 
                 Spacer(Modifier.height(6.dp))
-                TextButton(onClick = { showJobDialog = true }, enabled = busy == null) {
-                    Text(if (busy == "cron") "Installing cron…" else "Add job", color = MaterialTheme.colorScheme.primary)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { showJobDialog = true }, enabled = busy == null) {
+                        Text(if (busy == "cron") "Installing cron…" else "Add job", color = MaterialTheme.colorScheme.primary)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { scope.launch { controller.schedules.sync() } }, enabled = busy == null) {
+                        Text("Sync", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 if (busy != null) {
                     Spacer(Modifier.height(8.dp))
@@ -185,7 +198,7 @@ fun SchedulesSection(state: ServerState, controller: ServerController) {
                 if (jobs.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Cron rereads /etc/cron.d within a minute. Logs live in /root/.avps/logs/jobs.",
+                        "Reads /etc/crontab, /etc/cron.d and user crontabs. Toggle and Delete edit the real Debian cron file.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -230,7 +243,12 @@ fun SchedulesSection(state: ServerState, controller: ServerController) {
         AlertDialog(
             onDismissRequest = { deleteJob = null },
             title = { Text("Delete ${job.name}?") },
-            text = { Text("The schedule and its log are removed. Files the command created are kept.") },
+            text = {
+                Text(
+                    if (job.external) "This removes the entry from ${job.origin}. Files the command created are kept."
+                    else "The schedule and its log are removed. Files the command created are kept.",
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     controller.schedules.remove(job.id)
@@ -268,6 +286,7 @@ private fun JobDialog(controller: ServerController, onDismiss: () -> Unit) {
         "0 3 * * *" to "Daily 03:00",
         "0 3 * * 1" to "Weekly",
         "0 3 1 * *" to "Monthly",
+        "@reboot" to "On boot",
     )
 
     AlertDialog(
@@ -313,7 +332,7 @@ private fun JobDialog(controller: ServerController, onDismiss: () -> Unit) {
                     monospace = true,
                 )
                 Text(
-                    "Five fields: minute hour day month weekday. Asterisk means every.",
+                    "Five fields: minute hour day month weekday. Asterisk means every. Or @reboot for boot.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
