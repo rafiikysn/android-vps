@@ -2,7 +2,7 @@
 # Installs the "One-Gate Private Dashboard" stack inside the Debian chroot:
 #   NGINX 127.0.0.1:8088 (auth_request) -> Tinyauth 127.0.0.1:3000 -> dashboard + /files + /app2
 # Usage:
-#   SECRET_PATH=/gate-xxxx DASH_USER=admin DASH_PASS='...' /bin/bash private-dashboard.sh
+#   SECRET_PATH=/home DASH_USER=admin DASH_PASS='...' /bin/bash private-dashboard.sh
 # Re-running with the same SECRET_PATH keeps the existing Tinyauth users file.
 set -euo pipefail
 
@@ -17,7 +17,7 @@ DASH_PASS="${DASH_PASS:-}"
 TINYAUTH_VERSION="${TINYAUTH_VERSION:-v5.2.0}"
 
 if [ -z "$SECRET_PATH" ] || ! printf '%s' "$SECRET_PATH" | grep -Eq '^/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$'; then
-  echo "SECRET_PATH must look like /gate-xxxxxxxx" >&2
+  echo "SECRET_PATH must be an absolute sub-path such as /home" >&2
   exit 2
 fi
 
