@@ -222,18 +222,20 @@ fun SettingsScreenV33(controller: ServerController, onBack: () -> Unit, onOpen: 
         Spacer(Modifier.height(8.dp))
         V33Card {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.weight(1f)) {
-                    V33Button(if ((phantom?.monitorOn == true)) "Disable now" else "Enable", primary = true) {
-                        val target = !(phantom?.monitorOn == true)
-                        scope.launch {
-                            phantom = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                controller.setPhantomKiller(target)
-                                PhantomKiller.status()
-                            }
+                V33Button(
+                    if ((phantom?.monitorOn == true)) "Disable now" else "Enable",
+                    primary = true,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    val target = !(phantom?.monitorOn == true)
+                    scope.launch {
+                        phantom = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            controller.setPhantomKiller(target)
+                            PhantomKiller.status()
                         }
                     }
                 }
-                Box(Modifier.weight(1f)) { V33Button("Manual steps", primary = false) { phantomSheet = true } }
+                V33Button("Manual steps", primary = false, modifier = Modifier.weight(1f)) { phantomSheet = true }
             }
             Spacer(Modifier.height(12.dp))
             V33Divider()
@@ -248,7 +250,7 @@ fun SettingsScreenV33(controller: ServerController, onBack: () -> Unit, onOpen: 
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "settings put global settings_enable_monitor_phantom_procs false",
+                "settings put global\n  settings_enable_monitor_phantom_procs false",
                 fontSize = 11.sp, lineHeight = 17.sp,
                 fontFamily = FontFamily.Monospace, color = c.text,
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
@@ -284,8 +286,9 @@ fun SettingsScreenV33(controller: ServerController, onBack: () -> Unit, onOpen: 
         Spacer(Modifier.height(30.dp))
         V33SectionTitle("Data")
         Spacer(Modifier.height(8.dp))
-        V33Card(padding = 0.dp) {
+        V33Card {
             V33Row("Backup & restore", "Create or restore a full Debian backup",
+                trailing = { Text("›", fontSize = 18.sp, color = c.muted) },
                 onClick = {
                     backupSheet = true
                     backupMsg = ""
@@ -297,6 +300,7 @@ fun SettingsScreenV33(controller: ServerController, onBack: () -> Unit, onOpen: 
                 })
             V33Divider()
             V33Row("Project manifest", "Copy or review projects.json",
+                trailing = { Text("›", fontSize = 18.sp, color = c.muted) },
                 onClick = {
                     manifestText = controller.projects.manifestJson()
                     manifestSheet = true
@@ -306,12 +310,12 @@ fun SettingsScreenV33(controller: ServerController, onBack: () -> Unit, onOpen: 
         Spacer(Modifier.height(30.dp))
         V33SectionTitle("About")
         Spacer(Modifier.height(8.dp))
-        V33Card(padding = 0.dp) {
+        V33Card {
             V33Row("Updates", checkText, trailing = {
                 V33Pill(if (checking) "Checking…" else "Check", "ok", onClick = { checkText = "Checking GitHub…"; checking = true })
             })
             V33Divider()
-            Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 V33Logo(42.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
