@@ -3,6 +3,7 @@ package com.karuhundeveloper.androidvps.ui.v33
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -89,6 +90,19 @@ fun AppRootV33(controller: ServerController) {
             "terminal" -> { pushed = null; tab = 3 }
             in setOf("settings", "tunnel", "tailscale", "paper", "bot", "samba", "filehome", "runtimes") -> pushed = target
             else -> pushed = null
+        }
+    }
+
+    // System back walks the same path as the on-screen back bar: sub-screens pop to their
+    // parent, sheets/dialogs (each has its own BackHandler) dismiss first, tabs return to
+    // Home, and only Home exits the app.
+    BackHandler(enabled = terminalProject == null && (pushed != null || tab != 0)) {
+        when {
+            pushed != null -> pushed = when (pushed) {
+                "bot", "samba", "filehome", "runtimes" -> "settings"
+                else -> null
+            }
+            tab != 0 -> tab = 0
         }
     }
 

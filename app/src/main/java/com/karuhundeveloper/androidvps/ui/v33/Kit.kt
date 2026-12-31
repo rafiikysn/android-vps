@@ -1,5 +1,6 @@
 package com.karuhundeveloper.androidvps.ui.v33
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -267,6 +268,9 @@ fun V33Sheet(
 ) {
     if (!visible) return
     val c = vpsColors()
+    // Sheets are plain overlays (not Dialog), so without this the system back button would
+    // leave the whole app instead of closing the sheet.
+    BackHandler { onDismiss() }
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().background(c.scrim).clickable { onDismiss() })
         Column(
