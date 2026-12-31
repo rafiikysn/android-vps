@@ -807,12 +807,6 @@ class ServerController(private val ctx: Context) {
         logActivity("${if (on) "Health check on" else "Health check off"} for $id")
     }
 
-    fun setLanAccessDefault(enabled: Boolean) {
-        if (enabled == settings.lanAccessDefault) return
-        settings.lanAccessDefault = enabled
-        logActivity("New services default to ${if (enabled) "LAN" else "localhost"}")
-    }
-
     /**
      * Switches one supported service between loopback-only and LAN access. The service
      * definition (and FileHome's config) is rewritten before a restart so a crash cannot

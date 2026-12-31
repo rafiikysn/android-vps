@@ -726,6 +726,14 @@ fun ServicesScreenV33(state: ServerState, controller: ServerController, onOpenTe
                         }
                     }
                 }
+            } else if (s.port != null) {
+                V33Divider()
+                V33Row(
+                    "Network access",
+                    if (s.lanAccess) "LAN · port ${s.port} · fixed"
+                    else "Loopback only · 127.0.0.1:${s.port} · fixed",
+                    monoSubtitle = true,
+                )
             }
         }
 
